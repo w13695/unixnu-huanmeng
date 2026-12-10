@@ -11,8 +11,8 @@ NM="$ROOT/NativeMetal"
 PM4="$NM/cpp/pm4-a740"
 
 REV="$(git -C "$NM" rev-parse --short HEAD 2>/dev/null || echo norev)"
-OUT="${TMPDIR:-/tmp}/pm4-matrix-$REV"
-OUT="${OUT//\/\//\/}"
+BASE="${TMPDIR:-/tmp}"
+OUT="${BASE%/}/pm4-matrix-$REV"
 mkdir -p "$OUT" || exit 2
 BIN="$OUT/pm4_a740_test"
 
@@ -45,6 +45,7 @@ MODES=(
     NATIVE_METAL_DISABLE_SCOPED_FENCE_SYNC
     NATIVE_METAL_DISABLE_A740_CACHE_CLEAN_ONLY
     NATIVE_METAL_DISABLE_SCOPED_EVENT_SIGNAL
+    NATIVE_METAL_PREFER_SYSMEM_1X=0
     NATIVE_METAL_LOG_FAST_SYNC
 )
 for extra in "$@"; do MODES+=("$extra"); done
@@ -55,6 +56,8 @@ for m in "${MODES[@]}"; do
     log="$OUT/log-$name.txt"
     if [ -z "$m" ]; then
         "$BIN" "${RD[@]}" >"$log" 2>&1
+    elif [[ "$m" == *=* ]]; then
+        env "$m" "$BIN" "${RD[@]}" >"$log" 2>&1
     else
         env "$m=1" "$BIN" "${RD[@]}" >"$log" 2>&1
     fi

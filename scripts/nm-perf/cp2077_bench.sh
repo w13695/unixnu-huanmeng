@@ -50,7 +50,7 @@ t() {
 GAME_DIR='$HOME/Library/Application Support/Steam/steamapps/common/Cyberpunk 2077/Cyberpunk2077.app/Contents/MacOS'
 CDPR='$HOME/Library/Application Support/CD Projekt Red/Cyberpunk 2077'
 telemetry() {
-  t "sysctl -n kern.unixnu_disp_diag 2>/dev/null | grep -E '^\[(thermal|gpu dcvs)\]'; pmset -g batt | tail -1${1:+; ps -axo pcpu,comm -r | head -9 | cut -c1-110}"
+  t "sysctl -n kern.unixnu_disp_diag 2>/dev/null | grep -E '^\[(thermal|thermal lmh|gpu dcvs)\]'; sysctl -n kern.unixnu_charger_diag 2>/dev/null | head -2; pmset -g batt | tail -1${1:+; ps -axo pcpu,comm -r | head -9 | cut -c1-110}"
 }
 
 if t 'pgrep -x Cyberpunk2077 >/dev/null'; then
@@ -95,7 +95,7 @@ while true; do
   if (( PROF_AT > 0 && !PROF_DONE && ELAPSED >= PROF_AT )); then
     t "echo 100 > /tmp/nm_prof_trigger_$PID" && PROF_DONE=1 && print "P0-1 armed at ${ELAPSED}s"
   fi
-  if (( !MID_DONE && ELAPSED >= 35 )); then
+  if (( !MID_DONE && ELAPSED >= 85 )); then
     { print "== MID t=${ELAPSED}s"; telemetry procs } >> $OUT/telemetry.txt; MID_DONE=1
   fi
   LATEST=$(t "ls -1 \"$CDPR/benchmarkResults\" | sort | tail -1")
