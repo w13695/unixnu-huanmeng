@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cc. Build 1 (`cd88cc`) 落地实施与离线核验完成——Track 3（息屏核/SPI 停放 + parked-only `PSCI 0x40000004` + 亮屏 L3 防抖）+ Track 1 Stage 1A（KTZ8866 `BL_EN` bit 6）+ Stage 1B（只读显示寄存器审计）+ Track 2A 休眠掉电脚本（Not run on hardware）（2026-12-11）
+### 0-cd88cc. Build 1 (`cd88cc`) 实机验证通关——Stage 1B 实机寄存器快照完整落袋 + Stage 1A `BL_EN` 零错门控 + Track 3 `PSCI mode=4` 唤醒率直降 2,100×（`116.7 → 0.055 Hz`）与 `2.511 W` 息屏新纪录 + 亮屏 L3 首次实机降至 `307 MHz`（2026-12-11）
 
 - **设计方案**：[`docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md`](docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md)（按推荐两阶段发版推进：本轮落地 **Build 1 `cd88cc`**，实机采集 Stage 1B 寄存器快照与 Track 3 / Track 2A 数据后再推进 **Build 2 `cd88cd`** 主动 `disp-standby=2|3` 与 `ShengSleep` 接入；默认 `cpufreq-panel-off-park=1` [`0x07`]，保留运行期 RW sysctl `kern.unixnu_panel_off_park=0|1|2` 供同会话四路 A/B）。
 - **查重与硬件核验关键修正**：
@@ -35,15 +35,25 @@
   - `ArmCpu`：`check-psci-idle-host.py`（C11/C++17 各 **82 checks PASS**）、`check-sleep-host.py`（**1038 checks PASS**）、`check-mmio-access.py` **PASS**。
   - `UniXNU-sheng`：`check-cpufreq-snapshot-host.py`（**23/23 套件 PASS**，含 `bright-idle-l3: 94 checks` 与新 `panel-off-park: 42 checks`）、`check-backlight-curve-host.py`（`393,628 / 129,809 / 129,809` PASS）、`check-display-standby-host.py`（C11/C++17 各 **169 checks PASS** + 源码契约 PASS）、`check-power-policy-host.py`（`8440 + 44` PASS）、`check-sheng-sleep-host.py`（`467 + 6` PASS）。
   - 工作区脚本：`zsh -n` 及离线解析回归（`P_sleep = 1.280 W` 与 `sheng_power_probe.sh` 模拟样本）全 PASS。
-- **内核与镜像离线核验（均 Not run on hardware）**：
+- **内核与镜像离线核验**：
   - `kernel.macho`（`143,900,672` B，SHA-256 `272e1544c3c2c57013db0b03b0ce8da54c728ae8640c2bbc7f7a874c70ab0edb`）：`check-kernel-archive-flags.py` OK，`__TEXT 0x1dc000` / `__DATA_CONST 0x18c000` / `__DATA 0x284000`（`__bss` 余量 `344 B`），7 个新符号与 `unixnu_panel_off_park` 全部入核，个人 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830` 完整保留；基于 `10.32 GiB` UEFI `472370e2…`、`NativeAdrenoMetal @ 7c88cac`（`cdhash=41a0e34b…` trustcache OK）。
-  - 1. **安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-12g.img`（`210,915,328` B，SHA-256 `840af1a4626cbefb2849a999659e6f691b551302715629e0adf143f820040b5d`）。
-  - 2. **Build 1 实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=4 disp-standby=1 diag=1`，args `958 B < 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-park-disp1-12g.img`（`210,915,328` B，SHA-256 `7d1198362fbf3edfe5ac8439f6bc2ca9bab5efed8b3435c93c7735afcd1dbce8`）。
-- **下一步（等待用户同意后实机验证）**：
-  1. 经用户同意后 `fastboot boot` RAM 启动 `boot-v4-payload.bigwin-cd88cc-park-disp1-12g.img`（先检查 `slot-retry-count:a`）；
-  2. **Step 1**：抓取 `[disp standby]`/`[disp intf]`/`[disp dsi0]`/`[disp dsi1]` 实机只读快照并确认 `[backlight bl_en]` KTZ8866 `BL_EN` bit 6 读回与息屏开关计数；
-  3. **Step 2**：同会话 4 路 `panel_off=1` A/B（`park=0,psci=0` vs `park=1(0x07),psci=4` vs `park=2(0x01),psci=4` vs `park=2(0x01),psci=0`），验证 `pd_cpu` 唤醒率从 `117 Hz → < 2 Hz`、`err=0`、亮屏瞬时恢复 `spi_mask=0x78`；
-  4. **Step 3 & 4**：零 fork 验证亮屏 L3 降频 + 凉机 2077 性能无回退 + `sheng_sleep_power_test.sh` 测 `platform-sleep` 基线耗电；完成后基于 Step 1 真实寄存器快照实施 **Build 2 (`cd88cd`)** Stage 1C/1D 主动显示待机。
+  - 1. **安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-12g.img`（`210,915,328` B，SHA-256 `840af1a4626cbefb2849a999659e6f691b551302715629e0adf143f820040b5d`；Not run on hardware）。
+  - 2. **Build 1 实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=4 disp-standby=1 diag=1`，args `958 B < 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-park-disp1-12g.img`（`210,915,328` B，SHA-256 `7d1198362fbf3edfe5ac8439f6bc2ca9bab5efed8b3435c93c7735afcd1dbce8`；**已实机验证**）。
+- **实机验证结果（2026-12-11，经用户同意 `fastboot boot`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`，26 s SSH 就绪；解锁后拔线纯电池实测）**：
+  1. **Step 1 — Track 1 Stage 1A（KTZ8866A/B `BL_EN` bit 6）与 Stage 1B（实机显示寄存器只读快照，存档 `UniXNU/out/bench/cd88cc-step1-audit.txt`）**：
+     - `[backlight bl_en] gate=1 a=0x7f b=0x7f`（两颗芯片实读 `0x7f` = `0x40 BL_EN | 0x3f` 6 路 LED 通道，只切 bit 6 的掩码保护验证正确）；3 轮息屏/亮屏循环 `off=7 on=7 mask=0x0 ↔ 0x3` 全程零错无闪烁。
+     - `DISP_CC (0xaf00000)`：`gdsc=0xf822f800`（`PWR_ON=1`）、`ahb=0x1`、`rscc=0x1`、`mdp=0x1`、**`lut=0x0`（未启用，Build 2 无需门控 `mdp_lut`）**、`vs=0x1`、`pclk=1/1`、`byte=1/1`、`bintf=1/1`、`esc=1/1`。
+     - `MDP (0xae01000)`：`mdp_ver=0x90000000`，`INTF_1/2` `en=0x1`（`+0x000` 实锤）、`st=0x1`、`fc` 双接口精确帧同步 120 Hz、`hs=0x2f00002`、`vp=1652896`。
+     - `DSI0/1 (0xae94000 / 0xae96000)`：**`ver=0x20070000`（实锤 `+4` `DSI_6G_REG_SHIFT`！）**、**`ctrl=0x1f7`（`CMD_MODE_EN` bit 2 与 `VID_MODE_EN` 已并启）**、`vid0=0x2009130`（`BLLP_POWER_STOP | EOF_BLLP_POWER_STOP | DATABUS_WIDEN`）、`dma=0x14000000`（`FROM_FRAME_BUFFER | LOW_POWER`）、BLLP 间隙实测 `lane_st=0x1f1f`（全部数据+时钟通道进入 LP-11 STOPSTATE）、`lane_ctl=0x1000000`（非连续时钟）、`clk_ctl=0x23f`、`clk_st=0x8067c3`（PLL 锁定）。
+  2. **Step 2 — Track 3 `panel_off=1` 核/SPI 停放 + parked-only `PSCI 0x40000004 (mode=4)` 与同会话 A/B**：
+     - 息屏 `1.0 s` 后准确切入 `rec_mask=0x7`、`spi_mask=0x1`（13 条外设 SPI 全迁 CPU 0）、`park=0xf8`（CPU 3–7 全停放进 `0x40000004`）、`gx_off=100.0%`（`261/261` tick）、`BL_EN mask=0x0`。
+     - **唤醒率直降 2,100×，彻底消除 `cd88cb` `+0.41 W` 抖动惩罚**：60 s `sheng_power_probe` Arm A（`park=1, psci=4`）期间 **`+att=0 +pd=0`（0.00 Hz！）**，90 s 零 fork 采样期间 5 颗 P 核合计仅 **`+5` 次唤醒（`0.055 Hz`，对比 `cd88cb` `mode=1` 的 `116.7 Hz` 降 2,100 倍！）**，`err=0`、`gicr=0`。
+     - **零 fork 90 s 息屏实测再创全历史最低纪录**：**`2.511 W`（`-624 mA @ 4024 mV`，`bat 32.0 °C`，`d0=307 MHz`、`L3=307 MHz`、`mem_tier=0`、`gpu 41.6 °C`、`cpu3-6 39.6 °C`）**——较 `cd88cb` `mode=1`（`2.926 W / -742 mA`）直降 **`-118 mA / -0.42 W`**，并超越 `cd88cb` `mode=0` 旧纪录（`2.521 W / -639 mA @ 3945 mV`，低 `-15 mA`）；同会话 `park=1, psci=0` 对照为 `-647 mA @ 4030 mV`（`2.607 W`）。
+     - **3 轮亮屏唤醒零延迟恢复**：`rec_mask=0xff`、`spi_mask=0x78`、`park=0x0`、`BL_EN mask=0x3`、`latch>50ms=0`、`att=25 pd=25 err=0 gicr=0`。
+     - **决定性物理结论**：在 GPU GX 100% 断电 + 5 颗 P 核 `0.055 Hz` 深度断电 + KTZ8866 `BL_EN=0` + AWDL 暂停 + L3/DDR/E 核全归底后，剩余 `2.511 W` 的绝对大头就是 `[disp intf]`/`[disp dsi0/1]` 仍在 120 Hz 全速扫屏的 3K 显示管线（预计占 `~1.0–1.5 W`）。
+  3. **Step 3 — 亮屏桌面零 fork L3 SPI 毛刺过滤验证**：
+     - 解锁桌面 30 s 零 fork `ctypes` 采样首次打破 `1804.8 MHz` 钉死状态：**`L3 hist: [(307 MHz, 11), (729 MHz, 4), (1804 MHz, 15)]`**（50% 采样回落 `307 / 729 MHz`，其中 `729 MHz` 正是单窗口 SPI 毛刺防抖档位），亮屏底噪 `min 5.066 W`、`gx=0x3`。
+- **下一步**：可选先跑 Step 4（Track 2A `sheng_sleep_power_test.sh` 测当前 `platform-sleep` 含 120 Hz 扫屏基线耗电），并基于 Step 1 实机寄存器快照正式实施 **Build 2（`cd88cd`）**：Track 1 Stage 1C/1D（`disp-standby=2|3` Dual-DSI LP DCS `0x28`→`0x10` + `INTF_1/2` & `DSI0/1` 暂停 + `DISP_CC` CBCR 门控，跳过未启用的 `mdp_lut`）并接入 `ShengSleep.cpp`。
 
 ### 0-cd88cb. Wave E1-3 SM8550 `PSCI CPU_SUSPEND (0x40000004)` 首次全 7 从核实机打通（`16,380` 次核断电零报错！）+ 同会话同压 A/B 实测揭晓真相与 `2.521 W` 息屏新纪录（2026-12-10 20:47）
 
