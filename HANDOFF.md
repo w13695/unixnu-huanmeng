@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 14:35
+更新时间：2026-12-10 15:50
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,29 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bx. GPU 发热与 Wave 3B 调参：后台精简未生效，`gpu-dcvs-span` 与 10.32 GiB 固件已上机；至今没有在公平条件下超过 `cd88bu` 的 18.95（2026-12-10 15:50）
+
+计划：[`docs/superpowers/plans/2026-12-10-cd88bx-heat-and-wave3b-tuning.md`](docs/superpowers/plans/2026-12-10-cd88bx-heat-and-wave3b-tuning.md)。
+
+- **内存少 ~0.87 GiB 的原因（用户 2026-12-10 提问）**：`scripts/build-nm-image.sh` 从 `cd88az` 起写死旧 UEFI `boot-bigwin.img`（`e8c690a1`，9.45 GiB），没用 12-02 的 `boot-bigwin-m60-12g-v2.img`（`472370e2`，Tier 2 内存解锁，10.32 GiB）。已改为默认用后者（工作区 `c7d3d1b`）；`cd88bw-12g`/`cd88bx` 上机核实 `hw.memsize = 11,075,764,224`。
+- **代码与镜像**：`UniXNU-sheng` `22423eb`（开机禁用 9 个系统守护进程，主机测试 PASS，审查通过）；内核 `b681745f…`。`cd88bx-trim-12g`（`0aa98c67…`）、`cd88bx-trim-span1-12g`（`9e0e98b6…`，多 `gpu-dcvs-span=1`），另有 `cd88bv-cleanonly-evsig-12g`（`18f8b305…`）、`cd88bw-xnustrip-12g`（`a9e711fb…`）。工作区脚本：`scripts/nm-perf/cp2077_bench.sh`（锁屏时拒跑、降温时保持亮屏、MID/POST 记进程表、SIGINT 退出游戏）、`scripts/nm-perf/tablet-bench-agents.sh stop|restore|status`（用户级 11 个后台代理，用户同意"测试时停用、正常使用时恢复"）。
+- **后台精简没有生效**（未定位）：开机写的 `disabled.plist` 里一项默认禁用都没有，连原有的 `ReportMemoryException` 也在跑（开机后占 95% CPU）；用户域 `launchctl disable` 也没撑过重启。见 [`docs/issues/2026-12-10-launchd-disabled-jobs-not-applied.md`](docs/issues/2026-12-10-launchd-disabled-jobs-not-applied.md)。不过 MID 进程表显示**游戏运行期间后台几乎不抢 CPU**（游戏 320%、`WindowServer` 11%、其余 < 4%），所以这一项对跑分帧率帮助有限，主要影响开机后和空闲时的发热。
+- **GMEM 每 tile 清 L2**（只读分析，`.superpowers/sdd/2026-12-10-cd88bx-heat-and-wave3b-tuning/task-5-report.md`）：两处都与 Mesa Turnip 一致、为正确性所必需；唯一安全的小改是同一 tile 多次 CP_BLIT 只同步一次。2077 里 GMEM 占 GPU 时间 < 1%，不做。
+- **基准结果（1024×768 FSR2 性能档，无日志）**——起跑温度与降频几乎决定成绩：
+
+| 镜像 | 起跑条件 | 新增降频 | Avg FPS |
+|---|---|---|---|
+| `cd88bu`（基线） | 桌面、GPU 49.1 °C、busy 0% | +0 | **18.95** |
+| `cd88bv`（9.45 GiB） | 刚开机、69 °C、busy 30% | +898 | 16.56 |
+| `cd88bw-12g` | 锁屏唤醒、65.8 °C、busy 38% | +420 | 17.26 |
+| `cd88bw-12g` | 桌面、53.9 °C、busy 0% | +524 | 17.91 |
+| `cd88bx-trim-12g` | 桌面、56.3 °C、busy 11% | +327 | 17.72 |
+| `cd88bx-trim-span1-12g` | 开机 1.5 分钟、CPU 91–95 °C、GPU 81 °C | +1118 | 16.52 |
+
+  - `cd88bw-12g` 与 `cd88bu` 前两段切片几乎相同（16.3/16.6、17.0/17.0），差距都出在开始降频之后：本轮各项改动的收益小于温度噪声，单轮看不出来。
+  - 新发现的测试干扰：锁屏的动态航拍壁纸（`WallpaperAerialsExtension` 34% CPU、`WindowServer` 100%+）让起跑时 GPU 已忙 30–38%；开机后几分钟内有大量后台任务（`ReportMemoryException`、`siriactionsd`、`syspolicyd`、`GamePolicyAgent`、`trustd`、Spotlight、Steam）。
+- **下一步**：① 定一个能复现的测试流程：开机后等 ≥ 10 分钟、解锁桌面、GPU < 50 °C 起跑，每个镜像跑 2–3 轮取平均，`cd88bu` 也按同流程重测；② 查后台禁用为什么失效（先在旧镜像上读同样两个文件）；③ 发热主要在 CPU（MID 中核/大核 89–94 °C，高于 GPU），下一轮调参应看 CPU 侧（游戏线程的 X3/A715 频率上限）而不是后台进程；④ 锁屏按电源键不睡眠（见上一条问题记录）。
 
 ### 0-cd88bv / 0-cd88bw. A740 屏障收敛（`cd88bv`，只换 payload）与 XNU DEVELOPMENT 开销剥离（`cd88bw`，新内核）——两个镜像都已构建并离线审计；`cd88bv` 已 RAM 启动、正在跑基准（2026-12-10 14:35）
 
