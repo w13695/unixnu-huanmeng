@@ -51,7 +51,7 @@ TO=$(( SECONDS_TOTAL + 60 )) t "sh -c '
     echo \"== SAMPLE \$i t=\$(( i * $INTERVAL ))s\"
     sysctl -n kern.unixnu_charger_diag | head -2
     sysctl -n kern.unixnu_cpufreq | head -7
-    sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci)\\]\"
+    sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1)\\]\"
     if [ \$i -lt $COUNT ]; then sleep $INTERVAL; fi
     i=\$(( i + 1 ))
   done
@@ -80,6 +80,8 @@ seqs, times_s, pens, panel_offs, gpu_lvls, gpu_busys, gpu_ts, cpu36_ts = [], [],
 ifpc_off, ifpc_on, ifpc_fw, ifpc_fr, ifpc_pauses, ifpc_resumes, ifpc_states = [], [], [], [], [], [], []
 psci_pd, psci_att, psci_inl, psci_err, psci_mig, psci_skt, psci_sks = [], [], [], [], [], [], []
 psci_meta = ""
+rec_masks, panel_parks, spi_masks = [], [], []
+bl_en_line, disp_standby_line = "", ""
 g1s, g2s = [], []
 
 for s in samples:
@@ -94,9 +96,17 @@ for s in samples:
     if m:
         g1s.append(int(m.group(1)) / 1000.0)
         g2s.append(int(m.group(2)) / 1000.0)
-    m = re.search(r"sequence=(\d+).*?panel_off=(\d+)", s)
+    m = re.search(r"sequence=(\d+).*?panel_off=(\d+)(?:.*?rec_mask=(0x[0-9a-f]+))?(?:.*?panel_park=(\d+))?", s)
     if m:
         seqs.append(int(m.group(1))); panel_offs.append(int(m.group(2)))
+        if m.group(3): rec_masks.append(m.group(3))
+        if m.group(4): panel_parks.append(int(m.group(4)))
+    m = re.search(r"\[cpu wake\].*?spi_mask=(0x[0-9a-f]+)", s)
+    if m: spi_masks.append(m.group(1))
+    m = re.search(r"(\[backlight bl_en\] [^\n]+)", s)
+    if m: bl_en_line = m.group(1)
+    m = re.search(r"(\[disp standby\] [^\n]+)", s)
+    if m: disp_standby_line = m.group(1)
     for pat, arr in [
         (r"d0 .*?state_khz=(\d+)", d0s),
         (r"d1 .*?state_khz=(\d+)", d1s),
@@ -118,11 +128,12 @@ for s in samples:
         ifpc_fw.append(int(m.group(5))); ifpc_fr.append(int(m.group(6)))
         if m.group(7) is not None:
             ifpc_pauses.append(int(m.group(7))); ifpc_resumes.append(int(m.group(8)))
-    m = re.search(r"\[cpu psci\] mode=(\d+) ready=(\d+) (?:probe_rc|entry)=(\S+) att=(\d+) pd=(\d+) inl=(\d+) err=(\d+) last=(-?\d+) mig=(\d+) skt=(\d+) sks=(\d+) gicr=(\d+) \| pd_cpu=(\S+)", s)
+    m = re.search(r"\[cpu psci\] mode=(\d+) ready=(\d+) (?:park=(\S+) )?(?:probe_rc|entry)=(\S+) att=(\d+) pd=(\d+) inl=(\d+) err=(\d+) last=(-?\d+) mig=(\d+) skt=(\d+) sks=(\d+) gicr=(\d+) \| pd_cpu=(\S+)", s)
     if m:
-        psci_meta = f"mode={m.group(1)} ready={m.group(2)} entry={m.group(3)} last={m.group(8)} gicr={m.group(12)} pd_cpu={m.group(13)}"
-        psci_att.append(int(m.group(4))); psci_pd.append(int(m.group(5))); psci_inl.append(int(m.group(6)))
-        psci_err.append(int(m.group(7))); psci_mig.append(int(m.group(9))); psci_skt.append(int(m.group(10))); psci_sks.append(int(m.group(11)))
+        park_part = f" park={m.group(3)}" if m.group(3) else ""
+        psci_meta = f"mode={m.group(1)} ready={m.group(2)}{park_part} entry={m.group(4)} last={m.group(9)} gicr={m.group(13)} pd_cpu={m.group(14)}"
+        psci_att.append(int(m.group(5))); psci_pd.append(int(m.group(6))); psci_inl.append(int(m.group(7)))
+        psci_err.append(int(m.group(8))); psci_mig.append(int(m.group(10))); psci_skt.append(int(m.group(11))); psci_sks.append(int(m.group(12)))
     m = re.search(r"\[thermal\] .*?cpu3-6 ([0-9.]+)/.*?gpu ([0-9.]+)/", s)
     if m:
         cpu36_ts.append(float(m.group(1))); gpu_ts.append(float(m.group(2)))
@@ -142,7 +153,8 @@ print(f"Power summary ({len(samples)} samples over {dt}s, panel_off={panel_offs}
 if mws:
     print(f"  Battery : avg {avg(mws)/1000:.3f} W (min {min(mws)/1000:.3f} / max {max(mws)/1000:.3f} W) | avg {avg(mas):.0f} mA @ {avg(mvs):.0f} mV | bat {avg(temps):.1f} C | dMah={mah_drop:.1f}")
 if d0s:
-    print(f"  CPU/L3  : d0={avg(d0s):.0f} MHz, d1={avg(d1s):.0f} MHz, d2={avg(d2s):.0f} MHz, L3={avg(l3s):.0f} MHz, {mem_str} | cpufreq poll={seq_hz:.1f} Hz")
+    park_str = f" | rec={sorted(set(rec_masks))} park={sorted(set(panel_parks))} spi={sorted(set(spi_masks))}" if rec_masks else ""
+    print(f"  CPU/L3  : d0={avg(d0s):.0f} MHz, d1={avg(d1s):.0f} MHz, d2={avg(d2s):.0f} MHz, L3={avg(l3s):.0f} MHz, {mem_str} | cpufreq poll={seq_hz:.1f} Hz{park_str}")
 if gpu_lvls:
     print(f"  GPU/Thm : level={min(gpu_lvls)}..{max(gpu_lvls)} busy={avg(gpu_busys):.1f}% | gpu={avg(gpu_ts):.1f} C, cpu3-6={avg(cpu36_ts):.1f} C | pen_other={pen_hz:.2f}/s")
 if len(ifpc_off) >= 2:
@@ -152,4 +164,8 @@ if len(ifpc_off) >= 2:
     print(f"  GPU IFPC: state={ifpc_states} gx_off={pct_off:.1f}% ({doff}/{doff+don} ticks) | fw=+{ifpc_fw[-1]-ifpc_fw[0]} fr=+{ifpc_fr[-1]-ifpc_fr[0]}{pstr}")
 if len(psci_att) >= 2:
     print(f"  CPU PSCI: {psci_meta} | +att={psci_att[-1]-psci_att[0]} +pd={psci_pd[-1]-psci_pd[0]} +inl={psci_inl[-1]-psci_inl[0]} +err={psci_err[-1]-psci_err[0]} +mig={psci_mig[-1]-psci_mig[0]} +skt={psci_skt[-1]-psci_skt[0]} +sks={psci_sks[-1]-psci_sks[0]}")
+if bl_en_line:
+    print(f"  Backlgt : {bl_en_line}")
+if disp_standby_line:
+    print(f"  DispStb : {disp_standby_line}")
 PY
