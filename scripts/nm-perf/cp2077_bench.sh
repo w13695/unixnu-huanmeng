@@ -1,18 +1,20 @@
 #!/bin/zsh
 # cp2077_bench.sh <label> [--cool <gpu_c>] [--prof-at <seconds>] [VAR=VALUE ...]
 #
-# --cool <gpu_c>: first quit Activity Monitor, sleep the display and wait (up to 20 min) until the GPU
-# reads below <gpu_c> °C; in every case the display is woken and given 5 s before the game starts, because
-# a game started behind a sleeping display picks another fullscreen mode (1524x1016 instead of the usual
-# 1024x768) and its numbers are not comparable. The render size is checked against EXPECT_RENDER
+# --cool <gpu_c>: first quit Activity Monitor, then wait (up to 20 min) with the display held on and idle until
+# the GPU reads below <gpu_c> °C. The display is not put to sleep: waking it lands on the lock screen, whose
+# animated wallpaper kept the GPU ~30-38 % busy at the start of a run (cd88bv/cd88bw, 2026-12-10). In every case
+# the run is refused while the session is locked (CGSSessionScreenIsLocked), and the display is woken and given
+# 5 s before the game starts. The render size is checked against EXPECT_RENDER
 # (default 1024x768) and a mismatch is printed as RENDER-MISMATCH.
 #
 # Runs one Cyberpunk 2077 built-in benchmark (-benchmark -skipStartScreen) on the tablet over SSH and
 # summarises it here. Steps: refuse if the game is already running; record PRE telemetry (thermal and
 # gpu dcvs lines of kern.unixnu_disp_diag, battery); start the game under `caffeinate -d -i -u` with the
 # given NATIVE_METAL_* variables; optionally write 100 into /tmp/nm_prof_trigger_<pid> at --prof-at
-# seconds (100-submit P0-1 dump to /tmp/nm_prof_dump_<pid>.txt); record MID telemetry at 35 s; wait for
-# the new benchmarkResults directory; record POST telemetry; restore UserSettings.json from
+# seconds (100-submit P0-1 dump to /tmp/nm_prof_dump_<pid>.txt); record MID telemetry (with the busiest processes) at 35 s; wait for
+# the new benchmarkResults directory; record POST telemetry; stop the game with SIGINT, then SIGTERM after 10 s (a plain
+# SIGTERM made its GameModWorker thread abort and leave a crash report); restore UserSettings.json from
 # UserSettings.json.bak-cd88bm and check it with cmp (the run itself uses UserSettings.json.bench-1024: the
 # user's 1524x1016 settings with only Resolution set to 1024x768, the setting every earlier HANDOFF run used); copy the results, the game log and any P0-1 dump
 # to UniXNU/out/bench/<label>/ (git-ignored: raw tablet data never goes into a repository); print the
@@ -48,7 +50,7 @@ t() {
 GAME_DIR='$HOME/Library/Application Support/Steam/steamapps/common/Cyberpunk 2077/Cyberpunk2077.app/Contents/MacOS'
 CDPR='$HOME/Library/Application Support/CD Projekt Red/Cyberpunk 2077'
 telemetry() {
-  t "sysctl -n kern.unixnu_disp_diag 2>/dev/null | grep -E '^\[(thermal|gpu dcvs)\]'; pmset -g batt | tail -1"
+  t "sysctl -n kern.unixnu_disp_diag 2>/dev/null | grep -E '^\[(thermal|gpu dcvs)\]'; pmset -g batt | tail -1${1:+; ps -axo pcpu,comm -r | head -9 | cut -c1-110}"
 }
 
 if t 'pgrep -x Cyberpunk2077 >/dev/null'; then
@@ -56,13 +58,22 @@ if t 'pgrep -x Cyberpunk2077 >/dev/null'; then
 fi
 t 'osascript -e "tell application \"Activity Monitor\" to quit" >/dev/null 2>&1; true'
 if (( COOL > 0 )); then
-  t 'pmset displaysleepnow'
+  t 'nohup /usr/bin/caffeinate -d -t 1200 >/dev/null 2>&1 & echo $! > /tmp/cp2077_cool_caffeinate.pid'
   for i in {1..40}; do
     G=$(t "sysctl -n kern.unixnu_disp_diag | grep -E '^\[thermal\]'" | sed -E 's/.* gpu ([0-9.]+)\/.*/\1/')
     print "cooling: gpu=$G"
     [[ -n $G ]] && (( G < COOL )) && break
     sleep 30
   done
+  t 'kill $(cat /tmp/cp2077_cool_caffeinate.pid) 2>/dev/null; rm -f /tmp/cp2077_cool_caffeinate.pid'
+fi
+LOCKED=$(t "/usr/bin/python3 -c 'import ctypes,ctypes.util as u
+cf=ctypes.cdll.LoadLibrary(u.find_library(\"CoreFoundation\")); cg=ctypes.cdll.LoadLibrary(u.find_library(\"CoreGraphics\"))
+cg.CGSessionCopyCurrentDictionary.restype=ctypes.c_void_p; cf.CFCopyDescription.restype=ctypes.c_void_p
+b=ctypes.create_string_buffer(8192); cf.CFStringGetCString(ctypes.c_void_p(cf.CFCopyDescription(ctypes.c_void_p(cg.CGSessionCopyCurrentDictionary()))),b,8192,0x08000100)
+print(1 if b\"CGSSessionScreenIsLocked = 1\" in b.value else 0)'")
+if [[ $LOCKED != 0 ]]; then
+  print -u2 "the tablet session is locked (or the check failed: '$LOCKED'); unlock it and run again"; exit 1
 fi
 t "cd \"$CDPR\" && cmp -s UserSettings.json UserSettings.json.bak-cd88bm && cp -p UserSettings.json.bench-1024 UserSettings.json" \
   || { print -u2 'UserSettings.json differs from .bak-cd88bm or bench-1024 missing; not touching it'; exit 1 }
@@ -85,7 +96,7 @@ while true; do
     t "echo 100 > /tmp/nm_prof_trigger_$PID" && PROF_DONE=1 && print "P0-1 armed at ${ELAPSED}s"
   fi
   if (( !MID_DONE && ELAPSED >= 35 )); then
-    { print "== MID t=${ELAPSED}s"; telemetry } >> $OUT/telemetry.txt; MID_DONE=1
+    { print "== MID t=${ELAPSED}s"; telemetry procs } >> $OUT/telemetry.txt; MID_DONE=1
   fi
   LATEST=$(t "ls -1 \"$CDPR/benchmarkResults\" | sort | tail -1")
   if [[ -n $LATEST && $LATEST != $BEFORE ]] && t "test -s \"$CDPR/benchmarkResults/$LATEST/frames.csv\""; then
@@ -98,8 +109,8 @@ while true; do
   (( ELAPSED > 600 )) && { print -u2 'timeout'; break }
 done
 sleep 5
-{ print "== POST t=$(( SECONDS - START ))s"; telemetry } >> $OUT/telemetry.txt
-t "pkill -x Cyberpunk2077 2>/dev/null; sleep 2; cd \"$CDPR\" && cp -p UserSettings.json.bak-cd88bm UserSettings.json && cmp UserSettings.json UserSettings.json.bak-cd88bm && echo settings-cmp-OK" \
+{ print "== POST t=$(( SECONDS - START ))s"; telemetry procs } >> $OUT/telemetry.txt
+t "pkill -INT -x Cyberpunk2077 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Cyberpunk2077 >/dev/null || break; sleep 1; done; pkill -x Cyberpunk2077 2>/dev/null; sleep 2; cd \"$CDPR\" && cp -p UserSettings.json.bak-cd88bm UserSettings.json && cmp UserSettings.json UserSettings.json.bak-cd88bm && echo settings-cmp-OK" \
   | tee -a $OUT/telemetry.txt
 SCP=(scp -q -i $SSHDIR/tablet_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$SSHDIR/known_hosts
      -o StrictHostKeyChecking=yes -o BatchMode=yes)
