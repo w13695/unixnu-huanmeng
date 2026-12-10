@@ -46,7 +46,7 @@ LOG="$OUT/samples.txt"
 for (( i=0; i<=COUNT; i++ )); do
   {
     print "== SAMPLE $i t=$(( i * INTERVAL ))s"
-    t 'sysctl -n kern.unixnu_charger_diag | head -2; sysctl -n kern.unixnu_cpufreq | head -6; sysctl -n kern.unixnu_disp_diag | grep -E "^\[(disp clock|gpu dcvs|thermal|thermal lmh|sleep|pen|cpu wake)\]"'
+    t 'sysctl -n kern.unixnu_charger_diag | head -2; sysctl -n kern.unixnu_cpufreq | head -6; sysctl -n kern.unixnu_disp_diag | grep -E "^\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake)\]"'
   } >> "$LOG"
   (( i < COUNT )) && sleep "$INTERVAL"
 done
@@ -71,6 +71,7 @@ samples = text.split("== SAMPLE ")[1:]
 mvs, mas, mws, temps, cycs = [], [], [], [], []
 d0s, d1s, d2s, l3s, mems = [], [], [], [], []
 seqs, times_s, pens, panel_offs, gpu_lvls, gpu_busys, gpu_ts, cpu36_ts = [], [], [], [], [], [], [], []
+ifpc_off, ifpc_on, ifpc_fw, ifpc_fr = [], [], [], []
 g1s, g2s = [], []
 
 for s in samples:
@@ -102,6 +103,10 @@ for s in samples:
     m = re.search(r"\[gpu dcvs\] level=(\d+).*?busy=(\d+)%", s)
     if m:
         gpu_lvls.append(int(m.group(1))); gpu_busys.append(int(m.group(2)))
+    m = re.search(r"\[gpu ifpc\] en=(\d+) active=(\d+) gx=0x[0-9a-f]+ off=(\d+) on=(\d+) fw=(\d+) fr=(\d+)", s)
+    if m and int(m.group(2)) == 1:
+        ifpc_off.append(int(m.group(3))); ifpc_on.append(int(m.group(4)))
+        ifpc_fw.append(int(m.group(5))); ifpc_fr.append(int(m.group(6)))
     m = re.search(r"\[thermal\] .*?cpu3-6 ([0-9.]+)/.*?gpu ([0-9.]+)/", s)
     if m:
         cpu36_ts.append(float(m.group(1))); gpu_ts.append(float(m.group(2)))
@@ -124,4 +129,8 @@ if d0s:
     print(f"  CPU/L3  : d0={avg(d0s):.0f} MHz, d1={avg(d1s):.0f} MHz, d2={avg(d2s):.0f} MHz, L3={avg(l3s):.0f} MHz, {mem_str} | cpufreq poll={seq_hz:.1f} Hz")
 if gpu_lvls:
     print(f"  GPU/Thm : level={min(gpu_lvls)}..{max(gpu_lvls)} busy={avg(gpu_busys):.1f}% | gpu={avg(gpu_ts):.1f} C, cpu3-6={avg(cpu36_ts):.1f} C | pen_other={pen_hz:.2f}/s")
+if len(ifpc_off) >= 2:
+    doff = ifpc_off[-1] - ifpc_off[0]; don = ifpc_on[-1] - ifpc_on[0]
+    pct_off = (100.0 * doff / (doff + don)) if (doff + don) > 0 else 0.0
+    print(f"  GPU IFPC: gx_off={pct_off:.1f}% ({doff}/{doff+don} ticks) | fenced_writes=+{ifpc_fw[-1]-ifpc_fw[0]} retries=+{ifpc_fr[-1]-ifpc_fr[0]}")
 PY
