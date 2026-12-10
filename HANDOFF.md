@@ -37,6 +37,7 @@
   - 新内核 `kernel.macho` SHA-256 **`0413dc0d708a50f29c8aa4ee4450728f1f0922e59f52f9d2b4acd2f9007c4711`**：内核代码里 `bl ___ubsan_handle` 调用点为 `0`（处理函数仍有本地定义，未被调用）；`CONFIG_SKIP_PRECISE_USER_KERNEL_TIME` 生效；**`__TEXT` 余量 `+14,962 B → +17,960 B`（`+2,998 B`）**；打包后内核 `143,949,824 → 143,884,288 B`。旧内核另存只读 `kernel/kernel.macho.cd88bm-7273fedd`。
 - **`cd88bw` 镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bw-xnustrip-on.img`（`210,907,136` B，SHA-256 **`09771c321ed2c130740d0788d901a2a5e153ac1b98056636421499cd28706595`**），驱动与 `cd88bv` 相同（`8aea2e51…`），Data 种子 `39f9ad3f…` 不变，启动参数与 `awdl-on.args` 一致，`codesign` PASS。OS DMG 已卸载。Not run on hardware。
 - **上机**：14:2x 经用户同意，从 macOS 重启（`uefi-watchdog=1` 开机时已把重启原因写成 bootloader，25 s 落进 fastboot，不必按键），`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`、`3783 mV`，`fastboot boot` `cd88bv`；进桌面后驱动 SHA-256 `e02c1754…` 与收据一致、`WindowServer` 正常。基准进行中。
+- **新问题（2026-12-10，未定位）**：开机禁用后台任务没有生效（连原有的 `ReportMemoryException` 都在跑，占 95% CPU），用户域 `launchctl disable` 也没撑过重启，见 [`docs/issues/2026-12-10-launchd-disabled-jobs-not-applied.md`](docs/issues/2026-12-10-launchd-disabled-jobs-not-applied.md)。
 - **新问题（用户 2026-12-10 15:0x 报告，未定位）**：锁屏登录页按电源键不进入睡眠（`cd88bw-12g` 上）。只读取证与下一步见 [`docs/issues/2026-12-10-lockscreen-power-button-no-sleep.md`](docs/issues/2026-12-10-lockscreen-power-button-no-sleep.md)。
 - **下一步**：① `cd88bv` Run 3（无日志）+ 带 `NATIVE_METAL_LOG_FAST_SYNC=1` 一轮，看 `zsrc`/`inv7src` 在 3D 主段的分布；② 经用户同意启动 `cd88bw`，先跑回归清单（桌面、SSH、Wi-Fi、音频、触控/笔、睡眠唤醒），再跑同条件 Run 3 和空载 60 s 温度/电流；③ 按 `inv7src` 最大的来源立下一轮。
 
