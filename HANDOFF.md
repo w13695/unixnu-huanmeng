@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 18:49
+更新时间：2026-12-10 19:10
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88bz. `TouchDoze` 123 Hz 失控修复 + Wave E1-2 Adreno 740 `gpu-ifpc=1` 硬件断电 + `armcpu_psci` 实时导出已完成编码、主机测试与三变体镜像打包（Not run on hardware）（2026-12-10 18:49）
+### 0-cd88bz. `TouchDoze` 123 Hz 失控修复 + Wave E1-2 Adreno 740 `gpu-ifpc=1` 硬件断电 + `armcpu_psci` 实时导出——镜像 3 实机验证首启通关（GX 100% 下电、触控 123→0.7 Hz、PSCI 1.1 `suspend=3` 实锤！）（2026-12-10 19:10）
 
 - **查重与上游对标（开始开发前）**：
   - `TouchDoze`：已查 `UniXNU/UniXNU-sheng#164` 与 `UniXNU/ShengNovatekTouch#5/#6`（`#164` 仅处理 SPI 返回非零错误，未处理 `TouchLidRebuild` 唤醒或 doze 期间 1.4 s `< 3 s` 帧间隔下 `asked=true` 永久锁死在 `type=4` 123 Hz 主动扫描的问题）。
@@ -25,11 +25,24 @@
   - **`UniXNU-sheng @ 928bb8c`（Wave E1-2）**：新增 `package/GpuIfpc.h` 与 `package/tests/gpu_ifpc_host.cpp` 并接入 `GpuPowerProbe.cpp`（全链路受 opt-in `gpu-ifpc=1` 门控，默认 `0` 零行为变化）：`gVoteInputs.enable_ifpc=1`、打包完整 632 B A740 power-up 列表（58 IFPC + 16 preemption + 2 dynamic `PIPE_BR`/`PIPE_BV` `GRAS_NC_MODE_CNTL`，打包前对 `gPreemptWanted` 预置 `0x8e50=1`）、`gTimer` 改读 GMU AO counter（`NativeAdrenoTimeGmu`）、`publishMetal()` 完成后清 `KEEPALIVE`/fence 并释放 `GMU_OOB_GPU_SET`（`kH2gSet = 1<<31`）、`ringWrite(CP_RB_WPTR)` 走 2×1 ms AHB fenced write、`gpuIrq()`/`logFaultIrq()` 持 `GMU_GMU_PWR_COL_KEEPALIVE=1` + 轮询 `GMU_AO_AHB_FENCE_CTRL==0`、`heartbeat()` 与 DCVS 全程零 GX MMIO 访问并按 tick 统计 `kGxStatus` GX 下电占比、`gpuRestart()` 前后对称重获/释放 OOB。
   - **主机测试全绿**：`gpu_ifpc_host`（**202 checks PASS**，校验 16 项 preemption 寄存器与 `NativeAdrenoPwrupRegs.h` 逐项一致）、`check-gpu-power-host.py`、`check-gpu-dcvs-policy-host.py`、`check-cpufreq-snapshot-host.py`（21 套件）、`check-wifi-awdl-host.py`（1665 项）全 PASS。
   - **工作区工具（`94c7658`）**：`scripts/nm-perf/sheng_power_probe.sh` 增采 `[gpu ifpc]` 并自动汇总 `gx_off%` 与 fenced write 计数。
-- **已构建并离线核验的 RAM 启动镜像（`10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`，驱动 `NativeAdrenoMetal @ 7c88cac` `cdhash=41a0e34b…` trustcache OK，Not run on hardware，等用户同意后 `fastboot boot`）**：
+- **已构建并离线核验的 RAM 启动镜像（`10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`，驱动 `NativeAdrenoMetal @ 7c88cac` `cdhash=41a0e34b…` trustcache OK）**：
   - 内核 `kernel.macho` SHA-256 `0dd50cbfe8c93593fb1e71607f702b1ed704ae8ae39d94e064fc7cdf2ccd77a5`（`__TEXT` 余量 **`+14,720 B`**，`check-kernel-archive-flags.py` OK，个人 Data UUID `9862D68A…` 完整保留）。
-  - 1. **主安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-12g.img`（`210,915,328` B，SHA-256 `dfc51958ad2a3502734e4e03a57517082893a7bac28762dd03583fe5c6b53a99`）。
-  - 2. **纯净 `TouchDoze` 性能对照（`awdl=1 gpu-dcvs-span=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-span1-diag-12g.img`（`210,915,328` B，SHA-256 `4604526ca76a27990b14138d39596c6e5bc88411356440ec6fadd143e27dc821`）。
-  - 3. **全量节能实验（`awdl=1 gpu-dcvs-span=1 gpu-acd=1 gpu-ifpc=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-acd-ifpc-12g.img`（`210,915,328` B，SHA-256 `d8e7ac2197311ccbfb8d1e5746cc566af836b5a05a9ac650c12ed4307515795b`）。
+  - 1. **主安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-12g.img`（`210,915,328` B，SHA-256 `dfc51958ad2a3502734e4e03a57517082893a7bac28762dd03583fe5c6b53a99`；Not run on hardware）。
+  - 2. **纯净 `TouchDoze` 性能对照（`awdl=1 gpu-dcvs-span=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-span1-diag-12g.img`（`210,915,328` B，SHA-256 `4604526ca76a27990b14138d39596c6e5bc88411356440ec6fadd143e27dc821`；Not run on hardware）。
+  - 3. **全量节能实验（`awdl=1 gpu-dcvs-span=1 gpu-acd=1 gpu-ifpc=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-acd-ifpc-12g.img`（`210,915,328` B，SHA-256 `d8e7ac2197311ccbfb8d1e5746cc566af836b5a05a9ac650c12ed4307515795b`；**已实机验证**）。
+- **镜像 3（`cd88bz-touchfix-acd-ifpc-12g`）实机验证结果（2026-12-10，经用户同意 `fastboot boot`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）**：
+  1. **Adreno 740 硬件 `gpu-ifpc=1` 首次上机即全程零故障通关**：
+     - 全程（含冷启桌面 + 息屏 + 亮屏 + 完整 2077 满载）累计 **`110,772` 次 GPU 提交、`110,769` 次 fenced `CP_RB_WPTR` 写入、`139,960` 次唤醒重试、`ffail=0`、`irqto=0`、`gpu dcvs failed=0`、0 fault / 0 reset**；`gx=0x3`（`GX_HM_GDSC_POWER_OFF | GX_HM_CLK_OFF`）实锤 GX 电源域彻底断电。
+     - **息屏 `panel_off=1` 90 s 实测（`power-cd88bz-ifpc-off`，无 Steam，`78%`，`bat 33.9 °C`）**：**`gx_off = 100.0%` (`401/401` tick)**，90 s 均耗 **`2.724 W` (`-651 mA @ 4186 mV`)**，尾段稳态 **`2.613 W` (`-624 mA @ 4188 mV`)**——较 `cd88by`（`-684 ~ -720 mA` / `2.806 ~ 2.955 W`）直接再降 **`60–96 mA` (`0.20–0.34 W`)**，较 `cd88bx`（`-726 mA`）直降 **`-102 mA`**，创当前最低息屏功耗！
+  2. **`TouchDoze` 123 Hz 修复实机彻底验证**：
+     - 息屏唤醒（`lid=1`）+ 触屏解锁后自动在 3 s 内切回 `type=2` doze，亮屏静置 **`pen_other = 0.68/s`**（原 `cd88by` 为 **`123.38/s`**，直降 **181 倍**！`kernel_task` 占用 `7.9% → 3.9%`），整个 150 s 2077 跑分期间 **`type4` 增量为 `0`**（原 `cd88by` 狂增 `+22,270` 帧）。
+     - **亮屏纯净桌面 60 s（`power-cd88bz-ifpc-on-clean`，无 Steam）**：**`gx_off = 99.8%` (`654/655` tick)**，`gpu 44.9 °C`，亮屏稳态由 `5.261 W` (`-1293 mA`) 降至 **`4.978 W` (`-1196 mA`，`-97 mA / -0.28 W`)**；另经单会话 SSH 验证 `d1` 亮屏可回落 `1401 MHz`、`mem_bcm tier=0`（原 `sheng_power_probe.sh` 每次新建 SSH 握手会在 9 ms 窗口把 `d1` 顶到 `2707 MHz`），但亮屏 `L3` 仍锁 `1805 MHz`、`d0` 仍锁 `787 MHz`（后续节能空间）。
+  3. **SM8550 `PSCI` 硬件能力首次实时读出（Wave E1-3 绿灯！）**：
+     - `kern.unixnu_disp_diag` 实读 **`psci version=10001 suspend=3 mode=0`** —— **PSCI 1.1**、`CPU_SUSPEND` 支持 **Extended StateID (`bit 1`) + OS-Initiated Mode (`bit 0`)**、`PSCI_SET_SUSPEND_MODE` 支持！8 核 CPU 浅 `WFI` → 真正 `PSCI CPU_SUSPEND` 核级断电已确认硬件原生支持。
+  4. **凉机 2077 跑分 + IFPC 满载开销定量定位（`cd88bz-ifpc-acd-cool`，`benchmark_2026-12-10_03-05-37`，断电电池 `78% → 76%`，`PRE GPU 47.5 °C`，`therm_cap +0`，`settings-cmp-OK`）**：
+     - **`18.44 Avg FPS`**（Min/Max `12.58/27.54`，P50/P95/P99 `52.16/79.44/110.72 ms`，1% Low `7.26`，`1,237` 帧 / `67.07 s`，8 切片 `[16.1, 16.6, 22.6, 24.2, 24.0, 18.5, 12.6, 19.5]`），满载 `12.31 W`（`-3005 mA @ 4098 mV`），`MID` CPU 频率因 `TouchDoze` 修复反升 `+135 MHz`（`d1 1536/1920`、`d2 1977/2092`）。
+     - **帧率折损精确定量**：2077 期间 `fw +90,702` 次提交触发 **`fr +69,918` 次 IFPC 唤醒重试**，`[submit us] ring` 均值从 `13 µs` 涨到 **`49 µs`**（`+36 µs × 90,702 ≈ 3.26 s` 额外开销！）——因为 `AdrenoHfiStartup` 的 IFPC 迟滞仅 `0x1680`（`300 µs`），而 2077 CPU-GPU 提交间隙平均 `~510 µs`，导致游戏帧内高频反复 GX 断电/恢复 76 个寄存器！**零妥协解法**：在 `gpuDcvsThread` 按负载动态控 `GMU_GMU_PWR_COL_KEEPALIVE`（活跃 3D / `cur >= 5` / `busy >= 25%` 时持 keepalive 禁 IFPC、闲置 >200 ms 或桌面/`panel_off` 立刻释放 keepalive 让 GX 100% 断电）——游戏零抖动零损帧 + 桌面/息屏 100% 省电！
+- **下一步**：① 先可选用已打包好的 **镜像 2（`cd88bz-touchfix-span1-diag-12g`）** 验证纯 `TouchDoze` 修复（`gpu-acd=0 gpu-ifpc=0`）能否冲破 `19.44+ Avg FPS` 并隔离 `gpu-acd` 影响；② 立刻推进 **`cd88ca`（Wave E1-3 + IFPC 负载自适应门控 + 亮屏 L3/d0 轻载降频）**：给 `gpu-ifpc=1` 加上活跃 3D 自动 keepalive（消除 `+3.26 s` 帧内抖动）、并在 `ArmCpu` 实现 **Wave E1-3 `PSCI CPU_SUSPEND`（opt-in `armcpu-psci-idle=1`）** 砍下下一块最大息屏大户（8 核 CPU 浅 `WFI` 漏电）！
 
 ### 0-cd88by. 上游筛选合入（`PREFER_SYSMEM_1X=1` 实测 `19.44 Avg FPS` 刷全历史纪录！）+ 全栈能耗优化 Wave E0 & `gpu-acd=1` 实机验证完成，定位两大硬件功耗根因 + 发现 `TouchDoze` 123 Hz 失控 Bug（2026-12-10 18:28）
 
