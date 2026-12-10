@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 17:40
+更新时间：2026-12-10 18:28
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88by. 上游筛选合入（`PREFER_SYSMEM_1X=1` 实测 `19.44 Avg FPS` 刷全历史纪录！）+ 全栈能耗优化 Wave E0 & E1-1 已完成编码与双镜像打包（Not run on hardware）（2026-12-10 17:40）
+### 0-cd88by. 上游筛选合入（`PREFER_SYSMEM_1X=1` 实测 `19.44 Avg FPS` 刷全历史纪录！）+ 全栈能耗优化 Wave E0 & `gpu-acd=1` 实机验证完成，定位两大硬件功耗根因 + 发现 `TouchDoze` 123 Hz 失控 Bug（2026-12-10 18:28）
 
 计划：[`docs/superpowers/plans/2026-12-10-sheng-energy-efficiency-plan.md`](docs/superpowers/plans/2026-12-10-sheng-energy-efficiency-plan.md)（工作区 `01bdfe4`）。
 
@@ -35,10 +35,20 @@
     4. `f375399`（Wave E1-1）：`GpuPowerProbe.cpp` 接入 `gpu-acd` 启动开关（默认 `0`，可 `gpu-acd=1` 启用 SM8550 A740 ACD 表）。
     - 主机测试全绿：`check-wifi-awdl-host.py`（1665 项）、`check-cpufreq-snapshot-host.py`（21 套件）、`check-thermal-policy-host.py`、`check-gpu-dcvs-policy-host.py`、`check-gpu-power-host.py`。
   - **工作区工具（`2890617`）**：新增 `scripts/nm-perf/sheng_power_probe.sh`、升级 `scripts/nm-perf/cp2077_bench.sh`（`MID` 移至 `t=85s` 真正中段并采集 `[thermal lmh]` + 电池 `mV/mA/mAh/temp`）、修复 `scripts/nm-perf/run_pm4_matrix.sh` 的 macOS bash 3.2 路径并加入 `PREFER_SYSMEM_1X=0`。
-- **已构建并离线校验的 RAM 启动镜像（Not run on hardware，等用户同意后 `fastboot boot`）**：
-  - 内核 `kernel.macho` SHA-256 `599136100751a5390a552e7dac6c4bc6dc5db410b11c020e6e832a238de34898`（`__TEXT` 余量 **`+17,893 B`**，`check-kernel-archive-flags.py` OK，个人 Data UUID `9862D68A…` 完整保留）；驱动 `driver_rev=7c88cac…`、`cdhash=41a0e34b…`（trustcache 命中，`objc_sync_imports=0`）。
-  - 主对照镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88by-e0-sysmem1x-12g.img`（`210,915,328` B，SHA-256 `28127146190c24b5191b4acb31086c61189410d82518c76a4eb861092afd32f5`，参数严格匹配 `scripts/baselines/awdl-on.args`）。
-  - 实验变体镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88by-e0-span1-acd-diag-12g.img`（`210,915,328` B，SHA-256 `b46cacbcde21b20a65643f3870241e41ca41985d982e32517515f14c21c36fb3`，同内核同驱动，附加 `gpu-dcvs-span=1 gpu-acd=1 diag=1` 用于一次测 `ACD` 并读出 SM8550 `armcpu_psci[0..3]` 为 Wave E1-3 `PSCI CPU_SUSPEND` 铺路）。
+- **实机验证结果（2026-12-10，经用户同意 `fastboot boot` RAM 启动 `cd88by-e0-span1-acd-diag-12g.img`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）**：
+  - **首启与稳定度核验**：`hw.memsize = 11,075,764,224`（`10.32 GiB`），`kern.maxvnodes = 32768`，`NativeAdrenoMetal` SHA-256 `5ee1a194…` 逐字节一致；**`gpu-acd=1` 首次上机即全程稳态运行**（桌面 + 2077 满载 88.4 °C 下 `0` fault / `0` reset / `gpu dcvs failed=0`）。设备树 `psci` 确认为 `arm,psci-1.0` (`smc`)，`diag=1` 已将 `[cpu wake]` 与 `armcpu_psci[0..3]` 写入本轮 UFS BootLog（下次重启后可通过 `sysctl -b kern.unixnu_prev_log` 解出）。
+  - **Wave E0 息屏稳态功耗（`power-cd88by-e0-off`，无 Steam，90 s，`panel_off=1`，`cyc=1362..1364`）**：
+    - 全部机制 100% 生效：`d0=307 / d1=499 / d2=595 / L3=307 MHz`，`mem_bcm tier=0`（`mc0/sh0/acv=0`），`cpufreq` 轮询 `5.3 Hz`（原 `21.8 Hz`），`awdl: runtime stopped`（90 s 零包，亮屏已验证自动 `awdl: runtime enabled mode=1`、`rc 0` 恢复），GPU `level=1 busy=0.0%`，触控 `type=2` doze `0.71/s`。
+    - 90 s 均耗 `2.955 W`（`-720 mA @ 4104 mV`），尾段稳态 **`2.806 W`**（`-684 mA @ 4103 mV`，`70%` 电量、`bat 33.5 °C`，对比 `cd88bx` 基线 `-726 mA @ 3804 mV = 2.763 W` 同电流口径 `-42 mA`）。
+    - **核心硬件定论**：CPU/L3/DDR/轮询/AWDL 全部归底后息屏仍耗 **`~2.8 W` (`~684 mA`)**，且 `busy=0%` 的 **`gpu`（`44.4 °C`）仍是全片最热传感器**——证实息屏底噪来自 **4 块未断电硬件域**：① Adreno 740 GX 常开（`enable_ifpc=0` 且 `GMU_OOB_GPU_SET` 启动后未释放）；② 8 核 CPU 仅浅 `WFI`（无 `PSCI CPU_SUSPEND` 核下电）；③ 息屏只关背光、3K 120 Hz DPU + 8-lane DSI PHY 全速扫屏；④ `pmset sleep = 0` + `UURemote` 禁睡锁阻止系统进入已有 `platform-sleep=1`。
+  - **亮屏静置功耗（`power-cd88by-e0-on-clean`，无 Steam，60 s，`panel_off=0`）+ 重大 Bug 发现**：
+    - 稳态 **`5.261 W`**（`-1293 mA @ 4069 mV`，`bat 30.5 °C`，用户态 CPU 仅 `3.54%`、GPU `busy=0%`），但 `d1` 钉死 **`2707 MHz` (`62–76%` busy)**、`d2 = 2957 MHz`、`L3 = 1805 MHz`、`mem_bcm tier = 2`。
+    - **实机铁证（`kern.unixnu_touch_diag`）**：`touch frame type=4 contacts=0 ... type4=39965` / **`touch doze requests=263 refused=0 wakes=37954 announced=4`**、`[pen] other` 持续 **`123.4 Hz`** 飙升！根因在 `TouchProbe.cpp` + `TouchDoze.h`：`TouchLidRebuild`（息屏唤醒）未重置 `doze.asked`，且 `TouchDoze.h` 一旦 `asked == true` 只要帧间隔 `< 3 s`（doze 本身 1.4 s 也 `< 3 s`）就永远返回 `TouchDozeWake` 不再重发 doze 命令，导致触控芯片卡死在 123 Hz 主动扫描，长期白吃一颗 A715 大核 `65–75%` 算力并拉满全片 CPU/L3/DDR（已查上游 `UniXNU/*` PR，`#164` 仅处理 SPI 报错未覆盖此场景）。
+  - **凉机 2077 跑分 + 满载能效比（`cd88by-e0-acd-cool`，`benchmark_2026-12-10_02-23-30`，断电电池 `69%`，`PRE GPU 45.5 °C / bat 30.5 °C`，`therm_cap +0`，`settings-cmp-OK`）**：
+    - **`18.70 Avg FPS`**（Min/Max `12.42/28.47`，P50/P95/P99 `51.64/80.45/104.48 ms`，1% Low `7.03`，`1,252` 帧 / `66.94 s`，8 切片 `[16.1, 16.8, 23.4, 25.2, 24.5, 18.3, 12.8, 20.0]`）；
+    - **首次测得满载整机功耗**：`MID t=87s` **`11.969 W`**（`-2978 mA @ 4019 mV`）、`POST` **`11.987 W`**（`-2990 mA @ 4009 mV`），整机能效 **`1.56 FPS/W`**；
+    - **帧率较 `19.44` 回落 `-0.74 FPS` 的直接原因**：整个跑分 150 s 期间 `[pen] other` 狂增 `+22,270`（`123.7 Hz` 触控失控全程偷走一颗 A715 大核！），把 `MID` CPU 顶到 `cpu3-6 90.0 °C / cpu7 94.3 °C`，触发高通硬件 **LMh 强压 `d1` 到 `1401/1920 MHz`、`d2` 到 `1843/2092 MHz`**（需在修复 `TouchDoze` 后重测纯净 `gpu-acd=1` vs `gpu-acd=0` 对比）。
+- **下一步（`cd88bz` 批次）**：① 优先修复 `TouchDoze.h` / `TouchProbe.cpp` 123 Hz 失控 Bug（单测 + 实机预期亮屏静置直降 `~1.5 W` 且 2077 释放整颗 A715 核心 + 回血 LMh 散热空间）；② 将 `armcpu_stats_row`（含 `armcpu_psci[0..3]`）直接导出到 `kern.unixnu_disp_diag` 便于 SSH 实时读出；③ 推进 **Wave E1-2（Adreno 740 `gpu-ifpc=1`）**（补齐 A740 IFPC restore register list、fenced `CP_RB_WPTR` 写、释放启动期 `GMU_OOB_GPU_SET`、`gTimer` 改读 GMU AO counter）。
 
 ### 0-cd88bx. GPU 发热与 Wave 3B 调参：后台精简未生效，`gpu-dcvs-span` 与 10.32 GiB 固件已上机；至今没有在公平条件下超过 `cd88bu` 的 18.95（2026-12-10 15:50）
 
