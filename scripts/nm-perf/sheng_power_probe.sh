@@ -118,9 +118,9 @@ for s in samples:
         ifpc_fw.append(int(m.group(5))); ifpc_fr.append(int(m.group(6)))
         if m.group(7) is not None:
             ifpc_pauses.append(int(m.group(7))); ifpc_resumes.append(int(m.group(8)))
-    m = re.search(r"\[cpu psci\] mode=(\d+) ready=(\d+) probe_rc=(-?\d+) att=(\d+) pd=(\d+) inl=(\d+) err=(\d+) last=(-?\d+) mig=(\d+) skt=(\d+) sks=(\d+) gicr=(\d+) \| pd_cpu=(\S+)", s)
+    m = re.search(r"\[cpu psci\] mode=(\d+) ready=(\d+) (?:probe_rc|entry)=(\S+) att=(\d+) pd=(\d+) inl=(\d+) err=(\d+) last=(-?\d+) mig=(\d+) skt=(\d+) sks=(\d+) gicr=(\d+) \| pd_cpu=(\S+)", s)
     if m:
-        psci_meta = f"mode={m.group(1)} ready={m.group(2)} probe_rc={m.group(3)} last={m.group(8)} gicr={m.group(12)} pd_cpu={m.group(13)}"
+        psci_meta = f"mode={m.group(1)} ready={m.group(2)} entry={m.group(3)} last={m.group(8)} gicr={m.group(12)} pd_cpu={m.group(13)}"
         psci_att.append(int(m.group(4))); psci_pd.append(int(m.group(5))); psci_inl.append(int(m.group(6)))
         psci_err.append(int(m.group(7))); psci_mig.append(int(m.group(9))); psci_skt.append(int(m.group(10))); psci_sks.append(int(m.group(11)))
     m = re.search(r"\[thermal\] .*?cpu3-6 ([0-9.]+)/.*?gpu ([0-9.]+)/", s)
