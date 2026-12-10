@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 23:25
+更新时间：2026-12-11
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,24 +14,36 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cc-plan. Tracks 1 + 2 + 3 全栈息屏与待机节能设计方案已落盘待拍板（Not run on hardware）（2026-12-10 23:25）
+### 0-cd88cc. Build 1 (`cd88cc`) 落地实施与离线核验完成——Track 3（息屏核/SPI 停放 + parked-only `PSCI 0x40000004` + 亮屏 L3 防抖）+ Track 1 Stage 1A（KTZ8866 `BL_EN` bit 6）+ Stage 1B（只读显示寄存器审计）+ Track 2A 休眠掉电脚本（Not run on hardware）（2026-12-11）
 
-- **设计方案存档**：[`docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md`](docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md)（仅设计落盘，尚未改动任何内核/驱动代码）。
-- **查重范围与复用出处**：查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`（含全部相关 PR/分支），**没有**现成的 SM8550 DPU/DSI 显示待机、KTZ8866 `BL_EN` 门控、`panel_off` 调度核停放+SPI 停放或 parked-only `PSCI 0x40000004` 实现（`UniXNU/GopFramebuffer #11` 仅停内核进度条；`UniXNU-sheng #127/#166` 与 `UniXNU/ArmCpu #7` 为现有 `platform-sleep=1` WFI 路径）。硬件寄存器基址与上/下电时序复用自本仓库 `uefi-sheng/Binaries/sheng/RawFiles/Panel_N81A_36_02_0a_duldsi_dsc_vid.xml` 及固定基线 `ianchb/sm8550-mainline @ 42f3b40c`（`sm8550-xiaomi-sheng.dts`、`sm8550.dtsi`、`panel-novatek-nt36532e.c`、`ktz8866.c`、`dispcc-sm8550.c`、`dpu_hw_intf.c`、`dsi_host.c`、`dsi_manager.c`、`dsi.xml`）。
-- **源码与实机只读审计关键发现（2026-12-10，`cd88cb` 实机态只读核验）**：
-  1. **Track 3（Wave E1-3b：息屏核停放 + SPI 停放 + parked-only `PSCI 0x40000004` + 亮屏 L3 防抖）**：
-     - 实机 `[cpu1..cpu7]` 计数显示 `pd_cpu` 与 `in idle > 1 ms` 呈 1:1 对应且 `spi_mask=0x78` 把 13 条外设 SPI 路由在 `cpu3..cpu6`；单靠 `recommended_cores` 不够，必须同步通过 `armcpu_spi_park_to_boot()` 将 13 条 SPI 临时迁回 CPU 0，并新增 `armcpu-psci-idle=4`（仅允许被停放核进 `0x40000004`），把唤醒频次从 `117 Hz` 压到 `< 1 Hz`。
-     - 已在 XNU 12377 `osfmk/kern/sched_prim.c:8950–9060` 核实 `sched_perfcontrol_update_recommended_cores` 原生支持 `PSET_AMP_P` `recommended_bitmask == 0`（自动清 `pset_recommended_map`、迁出队列并将空核标记 `SMR_CPU_REASON_IGNORED`）；`sheng-edge-prime-cpu.patch` 亦已保护 `p_cpus <= 0` / `rec_cpus <= 0`。
-     - 亮屏 L3 通过 2 窗口 SPI 毛刺防抖（容忍单窗口 `300 <= maxBusyPm < 500 && sumBusyPm < 600`）解决 `cpu3=302 pm` 中断周期清零 `l3IdleQuietNs` 问题。
-  2. **Track 1（Wave E2：显示管线分级待机，目标砍 `~1.0–1.5 W`）**：
-     - 核实 `AppleARMBacklight.cpp` 当前仅写 `BL_BRT 0x04/0x05 = 0`，未关闭 KTZ8866A/B `BL_EN (0x08)` bit 6（两颗 22 V 升压器仍空载开关）。
-     - 核实 `sheng` 面板为 **Novatek NT36532E TDDI（触控显示一体，Dual-DSI Video Mode DSC 1.1）**；`<DSITermSequence>` 为 `0x28 (DISPLAY_OFF) → 50 ms → 0x10 (SLEEP_IN) → 70/120 ms`；`NativeUfs.cpp:1440` 已在 MDSS SMMU 恒等映射 `0x80000000..0xffffffff`，可直接以 4 KiB 32-bit DMA 缓冲经 BLLP 发 LP DCS，且**全程不动 `reset-gpio`（GPIO 133）、`vddio`（`vreg_s3g`）与 KTZ8866 `LCD_BIAS`（`±5.8 V`）**以保住 TDDI SRAM 与面板寄存器，再按阶段停 DPU `INTF_1/2 TIMING_ENGINE_EN (0x35000/0x36000 + 0x000)`、关 `DSI0/1` 视频流并门控 `DISP_CC (0xaf00000)` 分支时钟 / DSI ULPS。
-  3. **Track 2（整机 `platform-sleep` 实测、自动入睡治理与深化）**：
-     - 实机 `pmset -g custom` 显示电池/插电均设 `sleep 0`（电池 `displaysleep 2`），且 `UURemote` (`pid 768`) 长期持有 `PreventUserIdleSystemSleep`、`ttyskeepawake=1`；同时 `ShengSleep.cpp` 尚未接入显示管线待机（整机 `platform-sleep` 期间 DPU+DSI+面板仍在 120 Hz 扫屏）。
-- **两阶段发版规划与待用户拍板的 3 项选择**：
-  - **Build 1 (`cd88cc`)**：全套 Track 3 + Track 1 Stage 1A（KTZ8866 `BL_EN` bit 6）+ Stage 1B（`disp-standby=1` 只读采样实机 `DISP_CC`/`MDP`/`DSI0+1` 寄存器，零黑屏风险）+ Track 2A `sheng_sleep_power_test.sh` 实测 `platform-sleep` 基线耗电；
-  - **Build 2 (`cd88cd`)**：基于实机寄存器快照上 Track 1 Stage 1C/1D（`disp-standby=2|3` 主动关屏与时钟门控）并接入 `ShengSleep.cpp`，随后深化 Track 2 自动入睡策略与 CPU 0 `PSCI` / WCN7850 休眠审计。
-  - **待确认**：① 两阶段发版（`cd88cc` → `cd88cd`）还是 `cd88cc` 直接带 opt-in `disp-standby=2`；② `cpufreq-panel-off-park` 默认 `1 (0x07)` 还是 `2 (0x01)`；③ 电池 `pmset -b sleep` 目标分钟数及 `UURemote` 策略。
+- **设计方案**：[`docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md`](docs/superpowers/plans/2026-12-10-sheng-standby-display-sleep-corepark-plan.md)（按推荐两阶段发版推进：本轮落地 **Build 1 `cd88cc`**，实机采集 Stage 1B 寄存器快照与 Track 3 / Track 2A 数据后再推进 **Build 2 `cd88cd`** 主动 `disp-standby=2|3` 与 `ShengSleep` 接入；默认 `cpufreq-panel-off-park=1` [`0x07`]，保留运行期 RW sysctl `kern.unixnu_panel_off_park=0|1|2` 供同会话四路 A/B）。
+- **查重与硬件核验关键修正**：
+  - 沿用设计阶段查重结论（`UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 查过，没有现成实现）。
+  - 对照固定基线 `ianchb/sm8550-mainline @ 42f3b40c` 核实 `sm8550_dsi_cfg.io_offset = DSI_6G_REG_SHIFT = 4`（`dsi_cfg.c` / `dsi_host.c:2058`）：物理 `DSI0/1 + 0x000` 为 `6G_HW_VERSION`，`dsi.xml` 中其余控制寄存器均在物理偏移 `+4` 处；同时核实 `dsi_cmd_dma_add()` 4 字节 LE 短包格式与 `dispcc-sm8550.c` 全部 14 项 CBCR/`MDSS_GDSC` 偏移，及 `ShengDpuObservation.c` `INTF_TIMING_ENGINE_EN = +0x000`。
+- **本轮干净提交（均未 push，零 AI 署名，未触碰 9 份本机根卷策略文件）**：
+  1. **`ArmCpu @ f540120` / `UniXNU @ b5c1e25e`**（Track 3）：
+     - `ArmCpuPsciIdle.h` 新增 `ARMCPU_PSCI_MODE_PARKED = 4` 与 `armcpu_psci_should_enter_ex(..., parked_mask)`（仅允许 `panel_off=1` 且在 `parked_mask` 内的从核进入 `0x40000004`；旧 8 参封装默认 `parked_mask=0` 绝不误入）。
+     - `ArmCpu.cpp` 导出 `armcpu_psci_set_parked_mask()` 与 `armcpu_spi_park_to_boot(int park)`（持 `spiRegistrationLock()` 将已注册外设 SPI 迁至 `gBootAffinity` 并同步更新 `armcpu_spi_target_mask`，与 `restoreSpisAfterSleep()` 及延迟注册 `spiAttachUnlocked()` 经 `gSpiParkedToBoot` 协调；全 GIC MMIO 走单指令 `write64()`/`read32()`）；`[cpu psci]` 增导出 `park=0x%x`。
+  2. **`UniXNU-sheng @ a1d8bde`**（Track 3）：
+     - `CpuFreqSnapshot.h` / `CpuFreqProbe.cpp` 新增 `sheng_cpufreq_panel_off_rec_mask()`（`1.0 s` 防抖、亮屏 `0 ms` 瞬时恢复；默认 `cpufreq-panel-off-park=1` 停放 P 核 `0x07`，支持 `2` 仅留 CPU 0 `0x01` 与 `0` 回退）及运行期控制 `sheng_cpufreq_panel_off_park_control()`；严格执行停放顺序 `armcpu_spi_park_to_boot(1) → recommended_cores → armcpu_psci_set_parked_mask`、宽化/恢复顺序 `armcpu_psci_set_parked_mask → recommended_cores → armcpu_spi_park_to_boot(0)`（`quiesceForSleep()` 跳过 SPI 解停，并原子跟踪 `gAppliedPsciParkedMask` 保持幂等）；`kern.unixnu_cpufreq` 增导出 `panel_park=%u`。
+     - 新增 2 窗口 SPI 毛刺过滤 `sheng_cpufreq_l3_idle_step()`（容忍单窗口 `300 <= maxBusyPm < 500 && sumBusyPm < 600` 而不清零 `quiet_ns` 或顶满 `1804.8 MHz`，连续 2 窗口、`max >= 500` 或 `sum >= 600` 立刻跳回顶频）。
+  3. **`UniXNU-sheng @ 9bd6599`**（Track 1 Stage 1A + Stage 1B + 诊断导出）：
+     - Stage 1A（`AppleARMBacklight.cpp`）：启动读取 KTZ8866A/B 初始 `BL_EN (0x08)`（`StepReadBlEn`），亮度归零后清除 bit 6、亮起前先置位 bit 6（`backlight-bl-en=1` 默认，可 `=0` 回退），严格保留 bits 4:0 LED 通道掩码且**绝不碰 `0x09` `LCD_BIAS_CFG1`**；导出 `native_backlight_bl_en[6]`（`[backlight bl_en]`）。
+     - Stage 1B（`ShengDisplayStandby.h/.cpp` + `LegacyDisplayProbe.cpp` + `build-gop-legacy-display-27.py`）：纯 C 封包/CBCR 顺序/FSM/审计格式化器，运行期仅在 `disp-standby >= 1` 时堆分配 `StandbyState`（省 `492 B` `__DATA.__bss`，`disp-standby=0` 零映射零开销），先校 `MDSS_GDSC` 与 `AHB` 就绪后再只读采样 `DISP_CC`/`MDP INTF_1+2`/`DSI0+1`（零硬件写入）；`BootDiagExport.c` 暴露 root-only RW `kern.unixnu_panel_off_park` 并在 `kern.unixnu_disp_diag` 增导出 `[backlight bl_en]` 与 `[disp standby]`/`[disp intf]`/`[disp dsi0]`/`[disp dsi1]`。
+  4. **工作区工具（`937ee34`）**：新增 Track 2A `scripts/nm-perf/sheng_sleep_power_test.sh`（`start`/`finish`/`watch`/`parse`，双电量计真平均休眠瓦数 `P_sleep` + `[sleep]` 增量 + `WindowServer` PID 连续性检查）并更新 `scripts/nm-perf/sheng_power_probe.sh`（兼容解析 `park=`/`rec=`/`spi=`/`[backlight bl_en]`/`[disp standby]`）。
+- **主机测试全绿（最后一次代码修改后完整重跑）**：
+  - `ArmCpu`：`check-psci-idle-host.py`（C11/C++17 各 **82 checks PASS**）、`check-sleep-host.py`（**1038 checks PASS**）、`check-mmio-access.py` **PASS**。
+  - `UniXNU-sheng`：`check-cpufreq-snapshot-host.py`（**23/23 套件 PASS**，含 `bright-idle-l3: 94 checks` 与新 `panel-off-park: 42 checks`）、`check-backlight-curve-host.py`（`393,628 / 129,809 / 129,809` PASS）、`check-display-standby-host.py`（C11/C++17 各 **169 checks PASS** + 源码契约 PASS）、`check-power-policy-host.py`（`8440 + 44` PASS）、`check-sheng-sleep-host.py`（`467 + 6` PASS）。
+  - 工作区脚本：`zsh -n` 及离线解析回归（`P_sleep = 1.280 W` 与 `sheng_power_probe.sh` 模拟样本）全 PASS。
+- **内核与镜像离线核验（均 Not run on hardware）**：
+  - `kernel.macho`（`143,900,672` B，SHA-256 `272e1544c3c2c57013db0b03b0ce8da54c728ae8640c2bbc7f7a874c70ab0edb`）：`check-kernel-archive-flags.py` OK，`__TEXT 0x1dc000` / `__DATA_CONST 0x18c000` / `__DATA 0x284000`（`__bss` 余量 `344 B`），7 个新符号与 `unixnu_panel_off_park` 全部入核，个人 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830` 完整保留；基于 `10.32 GiB` UEFI `472370e2…`、`NativeAdrenoMetal @ 7c88cac`（`cdhash=41a0e34b…` trustcache OK）。
+  - 1. **安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-12g.img`（`210,915,328` B，SHA-256 `840af1a4626cbefb2849a999659e6f691b551302715629e0adf143f820040b5d`）。
+  - 2. **Build 1 实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=4 disp-standby=1 diag=1`，args `958 B < 1000 B`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cc-park-disp1-12g.img`（`210,915,328` B，SHA-256 `7d1198362fbf3edfe5ac8439f6bc2ca9bab5efed8b3435c93c7735afcd1dbce8`）。
+- **下一步（等待用户同意后实机验证）**：
+  1. 经用户同意后 `fastboot boot` RAM 启动 `boot-v4-payload.bigwin-cd88cc-park-disp1-12g.img`（先检查 `slot-retry-count:a`）；
+  2. **Step 1**：抓取 `[disp standby]`/`[disp intf]`/`[disp dsi0]`/`[disp dsi1]` 实机只读快照并确认 `[backlight bl_en]` KTZ8866 `BL_EN` bit 6 读回与息屏开关计数；
+  3. **Step 2**：同会话 4 路 `panel_off=1` A/B（`park=0,psci=0` vs `park=1(0x07),psci=4` vs `park=2(0x01),psci=4` vs `park=2(0x01),psci=0`），验证 `pd_cpu` 唤醒率从 `117 Hz → < 2 Hz`、`err=0`、亮屏瞬时恢复 `spi_mask=0x78`；
+  4. **Step 3 & 4**：零 fork 验证亮屏 L3 降频 + 凉机 2077 性能无回退 + `sheng_sleep_power_test.sh` 测 `platform-sleep` 基线耗电；完成后基于 Step 1 真实寄存器快照实施 **Build 2 (`cd88cd`)** Stage 1C/1D 主动显示待机。
 
 ### 0-cd88cb. Wave E1-3 SM8550 `PSCI CPU_SUSPEND (0x40000004)` 首次全 7 从核实机打通（`16,380` 次核断电零报错！）+ 同会话同压 A/B 实测揭晓真相与 `2.521 W` 息屏新纪录（2026-12-10 20:47）
 

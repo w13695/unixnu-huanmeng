@@ -2,7 +2,7 @@
 
 Date: 2026-12-10  
 Target: Xiaomi Pad 6S Pro (`sheng`, Qualcomm SM8550, 12 GiB, Adreno 740 `0x43050a01`, macOS 27.3 `26C5035r`)  
-Status: Design archived; awaiting user sign-off on open choices before coding (`Not run on hardware`)
+Status: Build 1 (`cd88cc`) implemented, host-verified, and packaged (`Not run on hardware`); Build 2 (`cd88cd`) queued after Build 1 Stage 1B hardware audit
 
 ---
 
