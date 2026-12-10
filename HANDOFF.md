@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 19:10
+更新时间：2026-12-10 19:35
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,31 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88ca. 负载自适应 GPU IFPC Keepalive + 亮屏静置 L3 降频 + Wave E1-3 `ArmCpu` Opt-In `PSCI CPU_SUSPEND`——全量编码、主机测试、内核编译与 3 份 RAM 启动镜像已构建并离线核验（Not run on hardware）（2026-12-10 19:35）
+
+- **查重与 XNU 源码审计（开始编码前）**：
+  - 逐行核对 `UniXNU-sheng`、`UniXNU/drivers/ArmCpu` 及 `xnu-work/osfmk/arm64/{start.s,cpu.c,cswitch.s}`、`osfmk/arm/{arm_init.c,rtclock.c,arm_timer.c,caches.c}`、`osfmk/kern/timer_call.c`、`sheng.preprocessed.dts`（`idle-states` 仅定义 `0x40000004` 核级断电 `min-residency-us = 6700..8136 µs` + `local-timer-stop`，无 retention 态；`cd88bz` 实机已实锤 `psci version=10001 suspend=3 mode=0`）。
+  - 源码审计定位并规避了 `PSCI CPU_SUSPEND (0x40000004)` 暖复位路径的 3 个关键坑：① `__ARM_COHERENT_IO__` 下 `clean_dcache()` 为空操作，必须在 `cpu_machine_idle_init()` 显式对 `cpu_data_ptr`、`CpuDataEntries`、`cpu_ttep` 执行 `dc cvac` 刷到 PoC DRAM，避免 MMU 关闭态读到过期 `cpu_reset_handler`；② `arm_init_idle_cpu()` 打开 `CNTV_CTL_EL0=1` 前后需在 `cpu_idle_exit(TRUE)` 调用 `ClearIdlePop(FALSE)` 清除断电复位后的 `CNTV_CVAL=0` 假触发；③ 暖复位后 GICv3 `ICC_*` 寄存器清零，需在 `arm64_platform_idle_resume_hook` 恢复 5 个 `ICC_*` 系统寄存器并按需重醒 `GICR_WAKER`/`ISENABLER0`。
+- **本轮提交与主机测试（均已干净提交，零 AI 署名；Not run on hardware）**：
+  1. **负载自适应 GPU IFPC Keepalive（`UniXNU-sheng @ 30e2ec4` + `acd2575`）**：
+     - `GpuIfpc.h` 新增纯策略 `sheng_gpu_ifpc_should_pause()`；`GpuPowerProbe.cpp` 在 `gpuDcvsThread` 按负载动态控 `GMU_OOB_GPU_SET`（由 `gIfpcLock` + `gIfpcRecovering` 保护，受 `gpu-ifpc-load-keepalive=1` 控制，可 `=0` 回退）：活跃 3D（`activeGpuRender || cur >= 5 || busy >= 25%`）立刻持 OOB 并清 `gIfpcActive=0`（零 300 µs IFPC 抖动、零 fenced write 开销），回到桌面底频静置 `>= 200 ms` 或 `panel_off=1` 立即清 `KEEPALIVE`/fence、置 `gIfpcActive=1` 经 20 µs 宽限窗口后释放 OOB 恢复 100% GX 断电；`BootDiagExport.c` 扩展 `native_gpu_ifpc[12]` 导出 `pauses=`/`resumes=`。
+     - **主机测试**：`gpu_ifpc_host`（ASan/UBSan `-Werror`）**`216 checks PASS`**、`check-gpu-power-host.py` PASS、`check-gpu-dcvs-policy-host.py` PASS。
+  2. **亮屏静置 L3 降频（`UniXNU-sheng @ afc717e`）**：
+     - `CpuFreqSnapshot.h` 新增 `sheng_cpufreq_l3_target_index_ex()`，`CpuFreqProbe.cpp` 在 `PM_AUTO` 且亮屏连续静置 `>= 200 ms`（`!boost && !framing && !hasGpuRender && gpuBusyPm < 50 && maxBusyPm < 300`）时将 L3 从 `1804.8 MHz` 降到 `307.2 MHz`（`15–29%` 轻载取中间档），任何 HID 触摸/键盘、帧渲染或游戏负载在首个窗口瞬间恢复 `1804.8 MHz`（受 `cpufreq-idle-l3-save=1` 控制，可 `=0` 回退，`PM_HIGH_POWER` 保持满频）。
+     - **主机测试**：`check-cpufreq-snapshot-host.py` **22 套件全 PASS**（含新增 `bright-idle-l3: 51 checks`）。
+  3. **Wave E1-3 Opt-In `ArmCpu` `PSCI CPU_SUSPEND`（`ArmCpu @ aeec37d..b582ffb` / `UniXNU @ 1cb5ca0e` / `UniXNU-sheng @ e8c2f2a`）**：
+     - XNU 补丁 `UniXNU-sheng/patches/xnu-12377/sheng-psci-idle.patch` 在 `osfmk/arm64/cpu.c` 暴露 `arm64_platform_idle_enter_hook` / `arm64_platform_idle_resume_hook`，通过 XNU 已有 `timer_queue_migrate()` 按需将从核可迁移定时器迁往 CPU0（确保仅在零本地定时器时才进入 `0x40000004`，绝不丢定时器），在 `cpu_idle_exit(TRUE)` 调 `ClearIdlePop(FALSE)` + resume hook，并在 `cpu_machine_idle_init()` 做 PoC `dc cvac`。
+     - `ArmCpuPsciIdle.h` + `ArmCpu.cpp` 实现 opt-in `armcpu-psci-idle=0|1|2`（默认 `0` 零改动；`1`=仅 `panel_off=1` 从核 CPU 1–7 进 `0x40000004`；`2`=追加亮屏自适应 `>= 8 ms` 连续 2 次静置且非游戏时进 `0x40000004`；连续 16 次固件报错自动 disarm；首次从核空载一次性探测 `0x00000001` retention 返回码）；`gPsciCore[8]` 仅在启用时 `IOMallocData` 128 B 对齐堆分配（零 `__DATA.__bss` 占用）；导出 `[cpu psci]` 行与实时切换 sysctl `kern.unixnu_psci_idle`（仅启动时开启 `armcpu-psci-idle` 才放行，否则 `ENOTSUP`）。
+     - **主机测试**：`check-psci-idle-host.py`（C11 & C++17 ASan/UBSan `-Werror` 各 **`45 checks PASS`**）、`check-sleep-host.py`（**`1038 checks PASS`**）、`check-mmio-access.py` PASS。
+  4. **工作区工具（`306a516`）**：`scripts/nm-perf/sheng_power_probe.sh` 改为单持久 SSH 会话采样（消除每次新建 SSH 握手在 9 ms 窗口把 `d1` 顶到 `2707 MHz` 的观测失真）并汇总 `[cpu psci]` 与 `pauses`/`resumes`。
+- **内核编译与离线核验**：
+  - `kernel.macho` SHA-256 `edfabef0f61557f12ac115c37d7a46ab0faa6c21b358067fc3418daf17f2f8c9`（`__TEXT 0x1dc000`、`__DATA 0x284000`，`check-kernel-archive-flags.py` OK，5 个新符号全部入核，个人 Data UUID `9862D68A…` 完整保留）。
+  - 3 份 RAM 启动镜像（均基于 `10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img` `472370e2…`、`NativeAdrenoMetal @ 7c88cac` `cdhash=41a0e34b…` trustcache OK；**均 Not run on hardware**）：
+    1. **主安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-12g.img`（`210,915,328` B，SHA-256 `380aa62fefa8891b527b0648f45f47fcfb62b09ee651fef2bd144e3bb4092c86`）。
+    2. **零损帧 IFPC + 亮屏 L3 降频日常候选（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-ifpc-l3-12g.img`（`210,915,328` B，SHA-256 `a85726ddf2f836a42e6b23455bef95332b58d9f96dae8150210fc5ef20e1dc6e`）。
+    3. **Wave E1-3 全量实验（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-ifpc-l3-psci-12g.img`（`210,915,328` B，SHA-256 `c3230f91d92d7ca7c0a89b3b8f1c88900017125ecda20b4d92d21ad94f807171`；开机安全运行在 `mode=1` 仅息屏下电，息屏验证无挂死后可经 `sysctl -w kern.unixnu_psci_idle=2` 热开亮屏自适应从核下电）。
+- **下一步（待用户同意后上机验证）**：① 建议先启 **镜像 3（`cd88ca-ifpc-l3-psci-12g`）** 一车多测：开机即验亮屏 L3 降频 + 单会话功耗、按电源键息屏 90 s 验 `PSCI CPU_SUSPEND (0x40000004)` 从核断电实测功耗（冲击 `< 2.0 W`！）与唤醒零挂死、再测凉机 2077 验负载自适应 IFPC Keepalive（`pauses=+1`、`fr=+0`、`ring ~13 µs`）能否重返/冲破 `19.44+ Avg FPS`；若 `mode=1` 息屏稳如磐石，再热切 `sysctl -w kern.unixnu_psci_idle=2` 验亮屏静置功耗；② 若 `PSCI` 首次上机有任何异常，直接无缝回退已准备好的 **镜像 2（`cd88ca-ifpc-l3-12g`）** 验证零损帧 IFPC + 亮屏 L3。
 
 ### 0-cd88bz. `TouchDoze` 123 Hz 失控修复 + Wave E1-2 Adreno 740 `gpu-ifpc=1` 硬件断电 + `armcpu_psci` 实时导出——镜像 3 实机验证首启通关（GX 100% 下电、触控 123→0.7 Hz、PSCI 1.1 `suspend=3` 实锤！）（2026-12-10 19:10）
 
