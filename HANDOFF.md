@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 18:28
+更新时间：2026-12-10 18:49
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,23 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bz. `TouchDoze` 123 Hz 失控修复 + Wave E1-2 Adreno 740 `gpu-ifpc=1` 硬件断电 + `armcpu_psci` 实时导出已完成编码、主机测试与三变体镜像打包（Not run on hardware）（2026-12-10 18:49）
+
+- **查重与上游对标（开始开发前）**：
+  - `TouchDoze`：已查 `UniXNU/UniXNU-sheng#164` 与 `UniXNU/ShengNovatekTouch#5/#6`（`#164` 仅处理 SPI 返回非零错误，未处理 `TouchLidRebuild` 唤醒或 doze 期间 1.4 s `< 3 s` 帧间隔下 `asked=true` 永久锁死在 `type=4` 123 Hz 主动扫描的问题）。
+  - Adreno 740 `IFPC`：已查 `UniXNU/Adreno740#5`（明确指出先前停用 IFPC 是因缺 IFPC restore register list 与 fenced `CP_RB_WPTR` 写）并逐行对照仓库锁定的 `ianchb/sm8550-mainline @ 42f3b40c`（`a6xx_catalog.c` `0x43050a01` 对应的 `a750_ifpc_reglist` 58 项 + `a7xx_pwrup_reglist` 16 项 + `a7xx_dyn_pwrup_reglist` 2 项、`a6xx_gpu.c` `fenced_write()`/`irq_poll_fence()`/`a6xx_irq()`/`a7xx_patch_pwrup_reglist()`、`a6xx_gmu.c` `GMU_OOB_GPU_SET` clear bit 31、`ShengGmu.c` 已编程 `GMU_AHB_FENCE_RANGE_0`、`AdrenoHfiStartup.c` 已实现 `AdrenoHfiStageIfpc`）。
+- **本轮提交与主机测试（均已干净提交，零 AI 署名，不改动 `UniXNU/drivers/Adreno740` 子模块）**：
+  - **`UniXNU-sheng @ 57d2cc4`**：修复 `TouchDoze.h` + `TouchProbe.cpp`（新增 `touch_doze_wake_scan()`，在 `TouchLidRebuild` 唤醒重置 `doze.asked`，且零触点持续 `type=4` 主动扫描满 `3 s` 宽限期后按 `3 s` 节流重发 doze 直到切回 `type=2`；`touch_doze_host.c` 在 C11 与 C++17 `-Wall -Wextra -Werror -fsanitize=address,undefined` 下均 **`1327 checks PASS`**）。
+  - **`UniXNU-sheng @ 141f1a9`**：`BootDiagExport.c` 将 `DispDiagCap` 扩至 `12288`，向 `kern.unixnu_disp_diag` 导出 `armcpu_stats_row(0..16)`（含 `armcpu_psci[0..3]` 与各核 idle 驻留）及 `[gpu ifpc]` 实机硬件计数。
+  - **`UniXNU-sheng @ 928bb8c`（Wave E1-2）**：新增 `package/GpuIfpc.h` 与 `package/tests/gpu_ifpc_host.cpp` 并接入 `GpuPowerProbe.cpp`（全链路受 opt-in `gpu-ifpc=1` 门控，默认 `0` 零行为变化）：`gVoteInputs.enable_ifpc=1`、打包完整 632 B A740 power-up 列表（58 IFPC + 16 preemption + 2 dynamic `PIPE_BR`/`PIPE_BV` `GRAS_NC_MODE_CNTL`，打包前对 `gPreemptWanted` 预置 `0x8e50=1`）、`gTimer` 改读 GMU AO counter（`NativeAdrenoTimeGmu`）、`publishMetal()` 完成后清 `KEEPALIVE`/fence 并释放 `GMU_OOB_GPU_SET`（`kH2gSet = 1<<31`）、`ringWrite(CP_RB_WPTR)` 走 2×1 ms AHB fenced write、`gpuIrq()`/`logFaultIrq()` 持 `GMU_GMU_PWR_COL_KEEPALIVE=1` + 轮询 `GMU_AO_AHB_FENCE_CTRL==0`、`heartbeat()` 与 DCVS 全程零 GX MMIO 访问并按 tick 统计 `kGxStatus` GX 下电占比、`gpuRestart()` 前后对称重获/释放 OOB。
+  - **主机测试全绿**：`gpu_ifpc_host`（**202 checks PASS**，校验 16 项 preemption 寄存器与 `NativeAdrenoPwrupRegs.h` 逐项一致）、`check-gpu-power-host.py`、`check-gpu-dcvs-policy-host.py`、`check-cpufreq-snapshot-host.py`（21 套件）、`check-wifi-awdl-host.py`（1665 项）全 PASS。
+  - **工作区工具（`94c7658`）**：`scripts/nm-perf/sheng_power_probe.sh` 增采 `[gpu ifpc]` 并自动汇总 `gx_off%` 与 fenced write 计数。
+- **已构建并离线核验的 RAM 启动镜像（`10.32 GiB` UEFI `boot-bigwin-m60-12g-v2.img`，驱动 `NativeAdrenoMetal @ 7c88cac` `cdhash=41a0e34b…` trustcache OK，Not run on hardware，等用户同意后 `fastboot boot`）**：
+  - 内核 `kernel.macho` SHA-256 `0dd50cbfe8c93593fb1e71607f702b1ed704ae8ae39d94e064fc7cdf2ccd77a5`（`__TEXT` 余量 **`+14,720 B`**，`check-kernel-archive-flags.py` OK，个人 Data UUID `9862D68A…` 完整保留）。
+  - 1. **主安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-12g.img`（`210,915,328` B，SHA-256 `dfc51958ad2a3502734e4e03a57517082893a7bac28762dd03583fe5c6b53a99`）。
+  - 2. **纯净 `TouchDoze` 性能对照（`awdl=1 gpu-dcvs-span=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-span1-diag-12g.img`（`210,915,328` B，SHA-256 `4604526ca76a27990b14138d39596c6e5bc88411356440ec6fadd143e27dc821`）。
+  - 3. **全量节能实验（`awdl=1 gpu-dcvs-span=1 gpu-acd=1 gpu-ifpc=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bz-touchfix-acd-ifpc-12g.img`（`210,915,328` B，SHA-256 `d8e7ac2197311ccbfb8d1e5746cc566af836b5a05a9ac650c12ed4307515795b`）。
 
 ### 0-cd88by. 上游筛选合入（`PREFER_SYSMEM_1X=1` 实测 `19.44 Avg FPS` 刷全历史纪录！）+ 全栈能耗优化 Wave E0 & `gpu-acd=1` 实机验证完成，定位两大硬件功耗根因 + 发现 `TouchDoze` 123 Hz 失控 Bug（2026-12-10 18:28）
 
