@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 19:35
+更新时间：2026-12-10 20:33
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,18 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88ca. 负载自适应 GPU IFPC Keepalive + 亮屏静置 L3 降频 + Wave E1-3 `ArmCpu` Opt-In `PSCI CPU_SUSPEND`——全量编码、主机测试、内核编译与 3 份 RAM 启动镜像已构建并离线核验（Not run on hardware）（2026-12-10 19:35）
+### 0-cd88cb. `PSCI` 探针修复 + `cpu2` 单核金丝雀模式（`armcpu-psci-idle=3`）镜像已构建待实测（Not run on hardware）（2026-12-10 20:33）
+
+- **问题根因（`cd88ca` 镜像 3 首启实机定位）**：经用户同意 RAM 启动 `cd88ca-ifpc-l3-psci-12g.img`（`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）后，SSH 读出 `[cpu psci] mode=1 ready=1 probe_rc=2147483647 att=0 pd=0` 且 `[cpu3]` 计数完全冻结——确认 `cd88ca` 在 `psciIdleEnter` 里附带的一次性 `PSCI_CPU_SUSPEND(0x00000001, entry=0, 0)` retention 探测在 SM8550 EL3 上从未返回（SM8550 DT 无 retention 态，`entry=0` 将被调核卡死），而 `spi_mask=0x78` 将键盘/外设中断路由到 `cpu3`，引发键盘失效与桌面卡死；真正的 `0x40000004` 核断电（`att=0`）尚未执行。
+- **修复与主机测试（均已干净提交，零 AI 署名）**：
+  - `ArmCpu @ 29ea0ba` / `UniXNU @ b06b7368`：彻底删除 `0x00000001` 探测、仅对 SM8550 DT 实有态 `0x40000004` 且 `gPsciResetEntry != 0` 发起调用；新增 **`mode=3`（单核金丝雀）**——仅在 `panel_off=1` 时允许无任何外设 SPI 路由的 `cpu2`（A510，`d=0`）进入 `0x40000004`，确认 `pd_cpu=0/0/N/...` 正常暖复位后再经 `sysctl -w kern.unixnu_psci_idle=1` 放开 CPU 1–7；`[cpu psci]` 将 `probe_rc` 改为导出真实物理入口 `entry=0x…`；工作区 `sheng_power_probe.sh`（`6114a93`）同步兼容解析。
+  - **主机测试**：`check-psci-idle-host.py`（C11/C++17 各 **50 checks PASS**）、`check-sleep-host.py`（**1038 checks PASS**）、`check-mmio-access.py` PASS。
+- **内核与镜像（Not run on hardware）**：
+  - `kernel.macho` SHA-256 `eefb8b4fb0ae727a79ae83f13c38ef66f7427b2d2efaa1fd7e82568c4d87434b`（`check-kernel-archive-flags.py` OK）；
+  - 安全基线 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-12g.img`（`210,915,328` B，SHA-256 `84a695589363c90f9a88b3341d396b618ab2f2aa58b0acae3d32ad873da66d05`）；
+  - **单核金丝雀实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=3 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-ifpc-l3-psci-canary-12g.img`（`210,915,328` B，SHA-256 `bfc7f35dcc4f51fe98315d686357cb8a1b207087ba693350d592d64c2100c53e`）。
+
+### 0-cd88ca. 负载自适应 GPU IFPC Keepalive + 亮屏静置 L3 降频 + Wave E1-3 `ArmCpu` Opt-In `PSCI CPU_SUSPEND`——镜像 2 实机验证通关（`19.22 Avg FPS`、`P50 48.77 ms` 全历史最低、`1.68 FPS/W` 全历史最高、亮屏静置 GX 100% 断电！）（2026-12-10 20:33）
 
 - **查重与 XNU 源码审计（开始编码前）**：
   - 逐行核对 `UniXNU-sheng`、`UniXNU/drivers/ArmCpu` 及 `xnu-work/osfmk/arm64/{start.s,cpu.c,cswitch.s}`、`osfmk/arm/{arm_init.c,rtclock.c,arm_timer.c,caches.c}`、`osfmk/kern/timer_call.c`、`sheng.preprocessed.dts`（`idle-states` 仅定义 `0x40000004` 核级断电 `min-residency-us = 6700..8136 µs` + `local-timer-stop`，无 retention 态；`cd88bz` 实机已实锤 `psci version=10001 suspend=3 mode=0`）。
@@ -37,7 +48,15 @@
     1. **主安全基线（标准 `awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-12g.img`（`210,915,328` B，SHA-256 `380aa62fefa8891b527b0648f45f47fcfb62b09ee651fef2bd144e3bb4092c86`）。
     2. **零损帧 IFPC + 亮屏 L3 降频日常候选（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-ifpc-l3-12g.img`（`210,915,328` B，SHA-256 `a85726ddf2f836a42e6b23455bef95332b58d9f96dae8150210fc5ef20e1dc6e`）。
     3. **Wave E1-3 全量实验（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=1 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ca-ifpc-l3-psci-12g.img`（`210,915,328` B，SHA-256 `c3230f91d92d7ca7c0a89b3b8f1c88900017125ecda20b4d92d21ad94f807171`；开机安全运行在 `mode=1` 仅息屏下电，息屏验证无挂死后可经 `sysctl -w kern.unixnu_psci_idle=2` 热开亮屏自适应从核下电）。
-- **下一步（待用户同意后上机验证）**：① 建议先启 **镜像 3（`cd88ca-ifpc-l3-psci-12g`）** 一车多测：开机即验亮屏 L3 降频 + 单会话功耗、按电源键息屏 90 s 验 `PSCI CPU_SUSPEND (0x40000004)` 从核断电实测功耗（冲击 `< 2.0 W`！）与唤醒零挂死、再测凉机 2077 验负载自适应 IFPC Keepalive（`pauses=+1`、`fr=+0`、`ring ~13 µs`）能否重返/冲破 `19.44+ Avg FPS`；若 `mode=1` 息屏稳如磐石，再热切 `sysctl -w kern.unixnu_psci_idle=2` 验亮屏静置功耗；② 若 `PSCI` 首次上机有任何异常，直接无缝回退已准备好的 **镜像 2（`cd88ca-ifpc-l3-12g`）** 验证零损帧 IFPC + 亮屏 L3。
+- **镜像 2（`cd88ca-ifpc-l3-12g`）实机验证结果（2026-12-10，经用户同意 `fastboot boot`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；8 核与键鼠完全正常）**：
+  1. **凉机 2077 跑分（`cd88ca-ifpc-l3-cool`，`benchmark_2026-12-10_04-26-18`，断电电池 `63%`，`PRE gpu 46.7 °C / bat 33.2 °C`，`therm_cap +0`，`settings-cmp-OK`）**：
+     - **`19.22 Avg FPS`（较 `cd88bz` `18.44` 回升 `+0.78 FPS`！）**，**`P50 48.77 ms`（刷新全历史最低 P50，超越 `cd88bx` `49.17 ms`！）** / `P95 80.61 ms` / `P99 106.04 ms`，`Min/Max 12.35/29.21`，`1% Low 6.77`，`1,287` 帧 / `66.97 s`，8 切片 **`[16.7, 17.1, 23.8, 25.8, 25.1, 19.9, 12.9, 20.3]`**（`MID` 期间还有 `amsaccountsd 39% + analyticsd 20%` 后台并跑，且 `d1 1920/1920 MHz` 零 LMh 压频）。
+     - **全历史最高满载能效比**：`MID` 满载 **`11.42 W`**（`-2915 mA @ 3917 mV`）→ **`1.68 FPS/W`**（较 `cd88bz` `1.50` 与 `cd88by` `1.56` 大幅提升）。
+     - **负载自适应 IFPC Keepalive 实锤零开销**：全程 `160,990` 次提交 **`[submit us] ring = 11.3 µs`**（由 `cd88bz` 的 `49.0 µs` 直降 **4.3×**！），整轮 2077 期间 `fw` 仅 `+154`（对比 `cd88bz` `+90,702` 降 **589×**）、`fr` 仅 `+399`（对比 `+69,918` 降 **175×**），`pauses=167 resumes=166`、`ffail=0`、`irqto=0`、`gpu dcvs failed=0`，全程零故障零复位。
+  2. **亮屏纯净桌面 60 s 采样（`power-cd88ca-ifpc-l3-on-clean`，已退 `Steam`，单持久 SSH）+ 零 fork 观测定位**：
+     - 45 s 连续无人触碰静置窗口（Sample 1–3）：**`gx_off = 100.0%`（`+447 / +0` tick）**、`fw=+0 fr=+0`、`pen_other = 0.67/s`、`gpu 42.4 °C`、`cpu3-6 42.0 °C`；整段 60 s（含末段 1 次触控 `touch 20→21`）均耗 `5.198 W`（`-1316 mA @ 3951 mV`，`bat 29.8 °C`）。
+     - **零 fork `ctypes.sysctlbyname` 实测发现**：`d0=787`、`d1=1401`、`d2=595 MHz`、`mem_bcm tier=0` 均已回底，但 `l3` 仍维持 `1804.8 MHz`——因为路由了外设中断的 `cpu3` 每 ~150 ms 会出现单个 17 ms 窗口 `busy_pm=302`（略超 `300` 阈值），反复清零 `l3IdleQuietNs` 200 ms 计时（下一轮可将亮屏 L3 静置阈值放宽至 `maxBusyPm < 450` 或基于平滑/非单窗口归零）。
+- **下一步**：① 经用户同意后用 **`cd88cb-ifpc-l3-psci-canary-12g.img`（`armcpu-psci-idle=3`）** 安全验证 `cpu2` 单核 `PSCI CPU_SUSPEND (0x40000004)` 息屏断电与暖复位唤醒；确认 `pd_cpu=0/0/N` 零异常后热切 `sysctl -w kern.unixnu_psci_idle=1` 测全 7 颗从核息屏功耗（冲击 `< 2.0 W`！）；② 后续微调亮屏 L3 静置防抖阈值，避免 `cpu3` 单窗口 `302 pm` 中断毛刺清零计时。
 
 ### 0-cd88bz. `TouchDoze` 123 Hz 失控修复 + Wave E1-2 Adreno 740 `gpu-ifpc=1` 硬件断电 + `armcpu_psci` 实时导出——镜像 3 实机验证首启通关（GX 100% 下电、触控 123→0.7 Hz、PSCI 1.1 `suspend=3` 实锤！）（2026-12-10 19:10）
 
