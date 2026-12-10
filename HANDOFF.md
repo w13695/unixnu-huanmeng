@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 13:38
+更新时间：2026-12-10 14:35
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,31 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88bv / 0-cd88bw. A740 屏障收敛（`cd88bv`，只换 payload）与 XNU DEVELOPMENT 开销剥离（`cd88bw`，新内核）——两个镜像都已构建并离线审计；`cd88bv` 已 RAM 启动、正在跑基准（2026-12-10 14:35）
+
+计划：[`docs/superpowers/plans/2026-12-10-cd88bv-cd88bw-gpu-barrier-and-xnu-strip.md`](docs/superpowers/plans/2026-12-10-cd88bv-cd88bw-gpu-barrier-and-xnu-strip.md)（设计见 12-10 四波方案的 Wave 0–2；与设计的差异写在计划开头：1B 不做，1A 在 `NM_DIRTY_CP_MEM_WRITE` 脏时仍发 `CACHE_FLUSH7`，UBSan 变量只经 macOS profile 传入）。
+
+- **查重**：12-10 方案已查过 `UniXNU/*`、`NativeMetal #71`、`RXieT/*`、`breezeczz/*` 等；本次复核 `RXieT/UniXNU` `fd81527a`/`9d97dce6`/`61f5828f` 确实存在（`gh api`），补丁原样采纳。A740 屏障三项上游 `NativeMetal` 没有。Mesa Turnip 在 A7XX 上做 UCHE 回写只用 `CACHE_CLEAN (0x31)`，从不用 `CACHE_FLUSH7`（`freedreno_gpu_event.h:113`），所以 1A 对齐 Mesa。
+- **Wave 0：`cd88bu` 基线（本次补测；从这次起基准一律用 `scripts/nm-perf/cp2077_bench.sh`）**：
+  - 以往基准都是把游戏分辨率临时改成 `1024×768` 跑、跑完恢复 `1524×1016`。平板上新建了只改分辨率的 `UserSettings.json.bench-1024`，脚本跑前换入、跑后从 `.bak-cd88bm` 恢复并 `cmp`。直接用 `1524×1016` 跑出来的两轮（`14.78` / `14.21 FPS`）不可比，已作废。
+  - **Run 3（无日志，起跑 GPU `49.1 °C`，电池 `34%` 未充电，全程 `therm_cap` `+0`）**：**`18.95 Avg FPS`**（Min/Max `12.57/29.35`，P50/P95/P99 `50.77/79.54/103.41 ms`，1% Low `8.18`，`1,267` 帧 / `66.85 s`，8 切片 `[16.6, 17.0, 23.7, 25.9, 25.4, 18.2, 13.0, 19.6]`）。与 `cd88bt` `19.06`、`cd88bq` `19.15` 同一水平。
+  - **Run 4（`NATIVE_METAL_LOG_FAST_SYNC=1`，`t=63 s` 抓 100-submit P0-1，`therm_cap` `+383`）**：`17.94 Avg FPS`；P0-1 `total=108.41 ms`、`gap=51.49 ms`、**`elided_empty=10`**（sys `57.57 ms/145`、cs `27.94/382`、csind `18.10/84`、blit `0.64/285`、gmem `0.76/48`、other `3.41`）；3D 主段（`350k→850k` 屏障）`zero +39,635`、`uche_clean +53,820`（其中零阶段 `+34,365`）、Fast Path A `cs_buf_only +290,708`（`58.1%`）。
+  - 降温：息屏几分钟后 GPU 停在 `47–48 °C`，后台 `cloudd`（~96%）/`linkd`（~52%）常驻，46 °C 达不到。A/B 统一为"GPU < 50 °C 起跑"，或注明起跑温度。
+- **`cd88bv` 代码（`NativeMetal` `local/integration-20261202-2077`，`8a563a8` 之上 7 个提交，未 push；主机测试全部通过）**：
+  - `0eab03f` + `4f1f4e5`：A740 上只需回写、不需失效的 UCHE 清洗改发 `CACHE_CLEAN (0x31)`（`NM_DIRTY_CP_MEM_WRITE` 脏时仍发 `CACHE_FLUSH7`，因为后面会按"已失效"清掉这个脏位）。开关 `NATIVE_METAL_DISABLE_A740_CACHE_CLEAN_ONLY=1`。
+  - `d352ae3` + `2f5c627` + `b33905c`：带 `event_va` 的 `encodeSignalEvent:` 前的屏障只回写不失效（等待侧 `CP_WAIT_REG_MEM` 之后仍是完整屏障）。只在 FastSync 开、A740 上生效；A750 和 `NATIVE_METAL_DISABLE_FAST_SYNC=1` 时发包与改动前相同。开关 `NATIVE_METAL_DISABLE_SCOPED_EVENT_SIGNAL=1`。
+  - `73c17ec` + `e039b29`：屏障来源标签。`NATIVE_METAL_LOG_FAST_SYNC=1` 时 FastSync 日志行末尾多出 `| zsrc … | inv7src …`，按来源（`other planner seg_split seg_cont seg_init gmem sysmem a2d fb_fetch mipgen ev_sig ev_wait fence`）统计零阶段屏障与 `CACHE_INVALIDATE7`/`CACHE_FLUSH7`（L2 清空）次数。计数按"写进 IbWriter 的次数"，不是 GPU 实际执行次数：GMEM 体内的屏障录一次、按 tile 重放；被拒的融合候选也会计入。不开日志时发包不变。
+  - 主机测试：新增 `scripts/nm-perf/run_pm4_matrix.sh`（clang++ ASan/UBSan `-Werror`，16 种开关组合），每个提交后 **16/16 PASS**；Track H 覆盖 clean-only、CP_MEM_WRITE 守卫、背靠背屏障、事件信号/等待、A750 隔离、来源计数。每个任务都经过独立审查，审查提出的 Important 问题（A750 未限定、MTLFence 被记成事件）已修复并复审通过。
+- **`cd88bv` 镜像（复用 `cd88bm` 内核 `7273fedd…`，`__TEXT` 余量 `+14,962 B` 不变，AIR 种子 `45b05480…` 不变）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bv-cleanonly-evsig-on.img`（`210,907,136` B，SHA-256 **`77f5a5d3bbbab35be55f3724d0dfdf0c97952d17cead2be6203da548d72b532d`**）；驱动 `driver_rev=e039b296…`、`cdhash=8aea2e51…`、`signed_executable_sha256=e02c1754…`，`objc_sync_imports=0`，`codesign --verify --deep --strict` PASS，CDHash 在 trustcache 中，启动参数与 `scripts/baselines/awdl-on.args` 一致。
+- **`cd88bw` 代码**：`UniXNU` `640906f3`（未 push）采纳 `RXieT/UniXNU` 的 `macos-perf-strip-dev-overhead.patch`（DEVELOPMENT 去掉 `iokitstats`/`iotracking`/`lock_stats`/`config_iotrace`/`config_memory_microstackshot`/`importance_trace`/`ubsan_minimal`，加 `config_skip_precise_user_kernel_time`），`UBSAN_MINIMAL_RUNTIME=DEBUG` 只经 `profiles/os/macos-27.3-26C5035r/configs/macos.config` 的 `CONFIG_XNU_UBSAN_MINIMAL_RUNTIME` 传入（iPadOS 不变）。工作区 `scripts/check-kernel-archive-flags.py` 检查驱动静态库是否用当前 XNU 编译记录编出。
+  - **两个构建陷阱（以后改内核配置都要注意）**：
+    1. `kernel.py` 先用**上一次** XNU 编译记录打驱动静态库、再编 XNU。`Adreno740` 的 `NativeAdrenoPoolView` 继承 `IOGeneralMemoryDescriptor`，其 `fTracking` 字段只在 `IOTRACKING` 时存在——旧记录打的驱动会和新内核布局错位且不报错。本次先把 `osfmk/DEVELOPMENT/startup.o.json` 移走，迫使编译记录先重新生成（记录 14:23:02/14:23:11，`adreno740` 静态库 14:23:50），检查脚本 PASS。
+    2. 重新 `./unixnu defconfig sheng_macos_defconfig --os macos-27` 会把 `CONFIG_XNU_OWNER_DATA_VOLUME_UUID` 改回仓库默认 `79157BD4…`，而这台平板的 Data 种子是 **`9862D68A-DD4D-4E4D-B046-8CDF1A344830`**（本机专属，一直是手改在 `<output>/.config` 里）。本次已恢复旧 `.config`、只多加一行 UBSan；新内核里核实只含 `9862D68A…`。
+  - 新内核 `kernel.macho` SHA-256 **`0413dc0d708a50f29c8aa4ee4450728f1f0922e59f52f9d2b4acd2f9007c4711`**：内核代码里 `bl ___ubsan_handle` 调用点为 `0`（处理函数仍有本地定义，未被调用）；`CONFIG_SKIP_PRECISE_USER_KERNEL_TIME` 生效；**`__TEXT` 余量 `+14,962 B → +17,960 B`（`+2,998 B`）**；打包后内核 `143,949,824 → 143,884,288 B`。旧内核另存只读 `kernel/kernel.macho.cd88bm-7273fedd`。
+- **`cd88bw` 镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88bw-xnustrip-on.img`（`210,907,136` B，SHA-256 **`09771c321ed2c130740d0788d901a2a5e153ac1b98056636421499cd28706595`**），驱动与 `cd88bv` 相同（`8aea2e51…`），Data 种子 `39f9ad3f…` 不变，启动参数与 `awdl-on.args` 一致，`codesign` PASS。OS DMG 已卸载。Not run on hardware。
+- **上机**：14:2x 经用户同意，从 macOS 重启（`uefi-watchdog=1` 开机时已把重启原因写成 bootloader，25 s 落进 fastboot，不必按键），`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`、`3783 mV`，`fastboot boot` `cd88bv`；进桌面后驱动 SHA-256 `e02c1754…` 与收据一致、`WindowServer` 正常。基准进行中。
+- **下一步**：① `cd88bv` Run 3（无日志）+ 带 `NATIVE_METAL_LOG_FAST_SYNC=1` 一轮，看 `zsrc`/`inv7src` 在 3D 主段的分布；② 经用户同意启动 `cd88bw`，先跑回归清单（桌面、SSH、Wi-Fi、音频、触控/笔、睡眠唤醒），再跑同条件 Run 3 和空载 60 s 温度/电流；③ 按 `inv7src` 最大的来源立下一轮。
 
 ### 0-cd88bu. 冲刺 `20.0+ Avg FPS` 仅 payload 镜像 `cd88bu-emptyelide-fastsub-on`（空 `CP_NOP` submit 省略 + A740 submit 边界/静态初始化冗余清刷收敛 + `MTLFence`/Render `memoryBarrier`/`synchronizeResource` 阶段化）实机诊断完成，并落盘下一阶段《内核 + NativeMetal 协同优化设计方案》（2026-12-10 13:38；已 RAM 启动稳态 `cd88bu`，待补凉机无剖析器基准）
 
