@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 20:33
+更新时间：2026-12-10 20:47
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,16 +14,28 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cb. `PSCI` 探针修复 + `cpu2` 单核金丝雀模式（`armcpu-psci-idle=3`）镜像已构建待实测（Not run on hardware）（2026-12-10 20:33）
+### 0-cd88cb. Wave E1-3 SM8550 `PSCI CPU_SUSPEND (0x40000004)` 首次全 7 从核实机打通（`16,380` 次核断电零报错！）+ 同会话同压 A/B 实测揭晓真相与 `2.521 W` 息屏新纪录（2026-12-10 20:47）
 
 - **问题根因（`cd88ca` 镜像 3 首启实机定位）**：经用户同意 RAM 启动 `cd88ca-ifpc-l3-psci-12g.img`（`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）后，SSH 读出 `[cpu psci] mode=1 ready=1 probe_rc=2147483647 att=0 pd=0` 且 `[cpu3]` 计数完全冻结——确认 `cd88ca` 在 `psciIdleEnter` 里附带的一次性 `PSCI_CPU_SUSPEND(0x00000001, entry=0, 0)` retention 探测在 SM8550 EL3 上从未返回（SM8550 DT 无 retention 态，`entry=0` 将被调核卡死），而 `spi_mask=0x78` 将键盘/外设中断路由到 `cpu3`，引发键盘失效与桌面卡死；真正的 `0x40000004` 核断电（`att=0`）尚未执行。
 - **修复与主机测试（均已干净提交，零 AI 署名）**：
-  - `ArmCpu @ 29ea0ba` / `UniXNU @ b06b7368`：彻底删除 `0x00000001` 探测、仅对 SM8550 DT 实有态 `0x40000004` 且 `gPsciResetEntry != 0` 发起调用；新增 **`mode=3`（单核金丝雀）**——仅在 `panel_off=1` 时允许无任何外设 SPI 路由的 `cpu2`（A510，`d=0`）进入 `0x40000004`，确认 `pd_cpu=0/0/N/...` 正常暖复位后再经 `sysctl -w kern.unixnu_psci_idle=1` 放开 CPU 1–7；`[cpu psci]` 将 `probe_rc` 改为导出真实物理入口 `entry=0x…`；工作区 `sheng_power_probe.sh`（`6114a93`）同步兼容解析。
+  - `ArmCpu @ 29ea0ba` / `UniXNU @ b06b7368`：彻底删除 `0x00000001` 探测、仅对 SM8550 DT 实有态 `0x40000004` 且 `gPsciResetEntry != 0` 发起调用；新增 **`mode=3`（单核金丝雀）**——仅在 `panel_off=1` 时允许无任何外设 SPI 路由的 `cpu2`（A510，`d=0`）进入 `0x40000004`，确认 `pd_cpu=0/0/N/...` 正常暖复位后再经 `sysctl -w kern.unixnu_psci_idle=1` 放开 CPU 1–7；`[cpu psci]` 导出真实物理入口 `entry=0x…`；工作区 `sheng_power_probe.sh`（`6114a93`）同步兼容解析。
   - **主机测试**：`check-psci-idle-host.py`（C11/C++17 各 **50 checks PASS**）、`check-sleep-host.py`（**1038 checks PASS**）、`check-mmio-access.py` PASS。
-- **内核与镜像（Not run on hardware）**：
+- **内核与镜像**：
   - `kernel.macho` SHA-256 `eefb8b4fb0ae727a79ae83f13c38ef66f7427b2d2efaa1fd7e82568c4d87434b`（`check-kernel-archive-flags.py` OK）；
-  - 安全基线 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-12g.img`（`210,915,328` B，SHA-256 `84a695589363c90f9a88b3341d396b618ab2f2aa58b0acae3d32ad873da66d05`）；
-  - **单核金丝雀实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=3 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-ifpc-l3-psci-canary-12g.img`（`210,915,328` B，SHA-256 `bfc7f35dcc4f51fe98315d686357cb8a1b207087ba693350d592d64c2100c53e`）。
+  - 安全基线 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-12g.img`（`210,915,328` B，SHA-256 `84a695589363c90f9a88b3341d396b618ab2f2aa58b0acae3d32ad873da66d05`；Not run on hardware）；
+  - **单核金丝雀实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=3 diag=1`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cb-ifpc-l3-psci-canary-12g.img`（`210,915,328` B，SHA-256 `bfc7f35dcc4f51fe98315d686357cb8a1b207087ba693350d592d64c2100c53e`；**已实机验证**）。
+- **实机验证结果（2026-12-10，经用户同意 `fastboot boot`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`；8 核与键鼠全正常）**：
+  1. **首次打通 SM8550 XNU `PSCI CPU_SUSPEND (0x40000004)` 核级断电与暖复位全链路**：
+     - 首启验证：`[cpu psci] mode=3 ready=1 entry=0x8c4b94000 att=0 pd=0 err=0`；期间按电源键确认整机 **`platform-sleep` 正常进睡并秒醒**（`[sleep] sleeps=1 pwr=1 will=1 woke=1`）。
+     - `pmset displaysleepnow` 进入 `panel_off=1` 后，**`cpu2` 单核金丝雀 12 s 零故障通关**：`att=153 pd=152 inl=0 err=0 mig=3 gicr=0 | pd_cpu=0/0/152/0/0/0/0/0`，`cpu2` 深睡驻留达 `11,213 / 12,000 ms`（`93.4%`，平均 `73.8 ms/次`），零定时器丢失。
+     - 热切 **`sysctl -w kern.unixnu_psci_idle=1` 放开全部 7 颗从核（2× A510 + 4× A715/A710 + 1× Cortex-X3）**：累计 **`16,380` 次真实核级断电与暖复位**（`pd_cpu=0/1384/1394/4529/4053/1577/1583/1860`，含承载外设 SPI 的 `cpu3..cpu6` 与超大核 `cpu7`），`mig=7290`、`err=0`、`last=0`、`gicr=0`、0 fault / 0 hang！
+  2. **同会话同电压（`3943–3945 mV`，无 Steam，`panel_off=1`，`gx_off=100.0%`）严格 A/B 实测揭晓关键硬件物理真相**：
+     - **A 组 `mode=1`（无节流 7 核 `0x40000004`，`power-cd88cb-psci-off`，90 s）**：`+pd=10,503`（`116.7 次/秒`，`cpu3/4` 达 `40–44 Hz`），稳态 **`2.926–2.973 W`（`-742 ~ -754 mA`）**，`cpu3-6 40.8–42.0 °C`，`cpu3` 忙度被拉高至 `316–725 pm`（`d1` 偶发抬到 `1286 MHz`）。
+     - **B 组 `mode=0`（同一会话热切普通 WFI，`power-cd88cb-psci-off-ctl0`，90 s）**：切换后 15 s 电流直接骤降 **`-103 mA (-0.41 W)`**，稳态 **`2.521 W`（`-639 mA @ 3945 mV`，再创 `panel_off=1` 全历史最低功耗纪录！均耗 `2.587 W`）**，`cpu3-6` 降至 **`38.0 °C`（`-2.8 °C`）**、`cpuss 37.6 °C`、`gpu 40.0 °C`、`cpu_busy_pm` 回落至 `2–4%`。
+     - **定量根因**：当 8 核都在调度器活跃掩码内（`rec_mask=0xff`）时，XNU 跨核调度与 `SIGPxcall` 同步每 ~20 ms 唤醒从核（`117 次/秒` 核断电），TSMC N4 上 7 核低温低压 WFI 静态漏电仅 `~50–120 mW`，但高频 `0x40000004` 的 L1/L2 全清重填 + EL3 暖复位 + 发起核 `SIGPxcall` 自旋等待消耗了 `~+410 mW`，反而倒挂 `+0.41 W`。
+- **下一步节能方向（按实际瓦数贡献排序）**：
+  1. **若要真正榨干 `PSCI 0x40000004` 省电红利**：在 `panel_off=1` 时配合 `sched_perfcontrol_update_recommended_cores(0x01)`（仅留 CPU0 在调度器活跃集合，把 CPU 1–7 长期停放进 `0x40000004`、唤醒频次从 `117 Hz` 压到 `< 1 Hz`），消除 `SIGPxcall` 自旋与 L2 抖动；
+  2. **砍掉剩余 `2.52 W` 里真正的大头（预计 `~1.0–1.8 W`）**：① **Wave E2 显示管线真正下电/低刷**（当前 `panel_off=1` 只关背光，3K 120 Hz DPU + 8-lane DSI PHY + 面板 TCON 仍在全速扫屏，约占 `1.0–1.5 W`）；② **整机自动进入已验证可用的 `platform-sleep`（`sleeps=1 pwr=1 woke=1`）**（治理 `pmset sleep=0` 与 `UURemote` 禁睡锁，并实测 `platform-sleep` 待机小时掉电率）；③ 顺手放宽亮屏 L3 静置防抖门槛（避开 `cpu3` 单窗口 `302 pm` 中断毛刺）。
 
 ### 0-cd88ca. 负载自适应 GPU IFPC Keepalive + 亮屏静置 L3 降频 + Wave E1-3 `ArmCpu` Opt-In `PSCI CPU_SUSPEND`——镜像 2 实机验证通关（`19.22 Avg FPS`、`P50 48.77 ms` 全历史最低、`1.68 FPS/W` 全历史最高、亮屏静置 GX 100% 断电！）（2026-12-10 20:33）
 
