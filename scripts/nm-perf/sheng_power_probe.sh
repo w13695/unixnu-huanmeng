@@ -51,7 +51,7 @@ TO=$(( SECONDS_TOTAL + 60 )) t "sh -c '
     echo \"== SAMPLE \$i t=\$(( i * $INTERVAL ))s\"
     sysctl -n kern.unixnu_charger_diag | head -2
     sysctl -n kern.unixnu_cpufreq | head -7
-    sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1)\\]\"
+    sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1|disp pm)\\]\"
     if [ \$i -lt $COUNT ]; then sleep $INTERVAL; fi
     i=\$(( i + 1 ))
   done
@@ -81,7 +81,7 @@ ifpc_off, ifpc_on, ifpc_fw, ifpc_fr, ifpc_pauses, ifpc_resumes, ifpc_states = []
 psci_pd, psci_att, psci_inl, psci_err, psci_mig, psci_skt, psci_sks = [], [], [], [], [], [], []
 psci_meta = ""
 rec_masks, panel_parks, spi_masks = [], [], []
-bl_en_line, disp_standby_line = "", ""
+bl_en_line, disp_standby_line, disp_pm_line = "", "", ""
 g1s, g2s = [], []
 
 for s in samples:
@@ -107,6 +107,8 @@ for s in samples:
     if m: bl_en_line = m.group(1)
     m = re.search(r"(\[disp standby\] [^\n]+)", s)
     if m: disp_standby_line = m.group(1)
+    m = re.search(r"(\[disp pm\] [^\n]+)", s)
+    if m: disp_pm_line = m.group(1)
     for pat, arr in [
         (r"d0 .*?state_khz=(\d+)", d0s),
         (r"d1 .*?state_khz=(\d+)", d1s),
@@ -168,4 +170,6 @@ if bl_en_line:
     print(f"  Backlgt : {bl_en_line}")
 if disp_standby_line:
     print(f"  DispStb : {disp_standby_line}")
+if disp_pm_line:
+    print(f"  DispPM  : {disp_pm_line}")
 PY
