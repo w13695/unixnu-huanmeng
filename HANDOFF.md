@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-10 15:50
+更新时间：2026-12-10 17:40
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,32 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88by. 上游筛选合入（`PREFER_SYSMEM_1X=1` 实测 `19.44 Avg FPS` 刷全历史纪录！）+ 全栈能耗优化 Wave E0 & E1-1 已完成编码与双镜像打包（Not run on hardware）（2026-12-10 17:40）
+
+计划：[`docs/superpowers/plans/2026-12-10-sheng-energy-efficiency-plan.md`](docs/superpowers/plans/2026-12-10-sheng-energy-efficiency-plan.md)（工作区 `01bdfe4`）。
+
+- **上游 6 仓 + 活跃社区 fork 全量按内容查重（2026-12-10）**：已逐内容核对 `UniXNU/*`、`UniXNU-sheng`、`UniXNU-sm8550-common`、`uefi-sheng`、`NativeMetal`（含 PR #71）、`LLM-Docs`、`Adreno740`/`GopFramebuffer`/`ArmCpu` 及 `RXieT/*`、`breezeczz/*`（`caihong`）、`Jelly10086`、`Allenwdk`、`DinnerABC`、`witheredAd`、`CrossDarwin`；绝大部分上游主线性能优化已在本地（`UniXNU #348/#351`、`UniXNU-sheng #171/#177` R9–R12 + `TouchProbe 0b165bd` + `GpuPowerProbe 4defb4d`、`Adreno740 #37`、`GopFramebuffer #14 + 5fbe9d1`、`ArmCpu #7/#8`、`NativeMetal #69/#70` 与 `#71` 核心性能项）。明确跳过了与能耗目标相悖的 `UniXNU-sheng#182`（ADSP `10 ms → 1 ms` 周期会把音频中断提 10×）。筛选采纳两项：
+  1. **`UniXNU-sheng` `cf36bb5`**：`board.toml` `kern.maxvnodes` `78848 → 32768`（省 `~110–180 MiB` wired 内存；本地提交 `f86fbf6`）。
+  2. **`RXieT/NativeMetal 2dcc8497` / `breezeczz/NativeMetal fca69623`**：A740 `NATIVE_METAL_PREFER_SYSMEM_1X` 默认开启 + post-scan `a740_high_tile_color_demote` 阈值 `>4 → >1` tile。
+- **在现有 `cd88bx-trim-span1-12g` 镜像上的实机对照（1024×768 FSR2 性能档，断电电池态，无日志；`UserSettings.json` 均 `settings-cmp-OK`）**：
+  - **`cd88bx-span1-cool`**（`benchmark_2026-12-10_00-01-39`，起跑前触碰唤醒导致 `PRE GPU 61.4 °C / CPU3-6 76.9 °C`，`therm_cap +54`）：**`18.28 Avg FPS`**（Min/Max `11.75/28.58`，P50/P95/P99 `52.75/84.92/107.15 ms`，`1,236` 帧 / `67.61 s`，8 切片 `[16.4, 17.1, 22.8, 25.6, 24.4, 17.0, 12.3, 18.6]`）——热起点仍全切片反超 `cd88bw12g-run3b`（`17.91`）与 `cd88bx-run3`（`17.72`）。
+  - **`cd88bx-span1-sysmem1x`**（`NATIVE_METAL_PREFER_SYSMEM_1X=1`，`benchmark_2026-12-10_01-18-48`，凉机 `PRE GPU 44.8 °C / CPU3-6 47.5 °C / 电池 28.6 °C`，**`therm_cap +0` 零降频**）：**`19.44 Avg FPS`（刷新全历史纪录，超 `cd88bq` `19.15` `+0.29 FPS`、超 `cd88bu` `18.95` `+0.49 FPS`！）**，`Min/Max 12.80/29.36`，**`P50 49.17 ms`（首次跌破 50 ms！）** / `P95 77.37 ms` / `P99 101.97 ms`，`1% Low 7.33`，`1,293` 帧 / `66.52 s`，8 切片 **`[16.4, 17.4, 24.3, 25.7, 25.6, 19.8, 13.4, 20.6]`**，且 `POST` 温度比 `cd88bu` 低 `6 °C`（`GPU 71.7 °C / CPU3-6 82.8 °C`）。
+- **实机能耗基线摸底（`cd88bx-trim-span1-12g`，断电电池态）**：
+  - 息屏 `panel_off=1` 约 1 小时掉电 `51% → 42%`（`-817 mAh`，均耗 `~3.1 W`）；新脚本 `scripts/nm-perf/sheng_power_probe.sh baseline-cd88bx-on` 20 s 采样测得 `panel_off=1` 均耗 **`2.763 W`**（峰值 `3.045 W`，`-726 mA @ 3804 mV`），息屏期间 `d0=787 / d1=2150 / d2=2419 / L3=1056 MHz`、轮询 `21.8 Hz`；亮屏静置瞬时 `5.34 W`（`-1403 mA @ 3808 mV`）；同时 `[sleep]` 证实合盖睡眠正常工作（`sleeps=1 lid=1 woke=2`），未合盖不睡主因为 `pmset` 设了 `sleep = 0`。
+- **本轮落地代码与主机测试（均已干净提交，零 AI 署名）**：
+  - **`NativeMetal @ 7c88cac`**（`local/integration-20261202-2077`）：采纳 `RXieT 2dcc8497` / `breezeczz fca69623`，对生产运行时客户端（`limits.lrz_tracker != nullptr`）默认启用 `NATIVE_METAL_PREFER_SYSMEM_1X` 并将 post-scan 阈值降至 `>1` tile（保留 `NATIVE_METAL_PREFER_SYSMEM_1X=0` 一键回退及无 `lrz_tracker` 传统 GMEM 单测）。主机验证：`scripts/nm-perf/run_pm4_matrix.sh` **17/17 模式全绿**（含新增 `NATIVE_METAL_PREFER_SYSMEM_1X=0`）、`verify_schemas.py` PASS、`verify_mesa_pin.py` PASS。
+  - **`UniXNU-sheng @ f86fbf6..f375399`（4 个独立提交）**：
+    1. `f86fbf6`：`board.toml` `kern.maxvnodes` `78848 → 32768`（`tomllib` 校验 PASS）；
+    2. `947f9f9`（Wave E0-2）：`panel_off=1` 且 `cpufreq-panel-off-save=1`（默认，可 `=0` 回退）时释放 `d0` 地板至 `307.2 MHz`、`L3` 锁 `MIN`（`307.2 MHz`）、`MemBCM` 降 Tier 0、`d1/d2` 封顶 `1400/1500 MHz`、轮询放宽至 `64/200 ms`（5 Hz）；
+    3. `0ca445f`（Wave E0-3）：`WifiAwdlCore.h`/`WifiAwdl.cpp` 增加 `panel_paused` 与 `sheng_awdl_handle_panel_power()`，在 `panel_off=1` 时由 `CpuFreqProbe` 边缘通知暂停 AWDL 硬件 ROC/同步而不清用户态服务（`awdl-panel-off-pause=1`，可 `=0` 回退）；
+    4. `f375399`（Wave E1-1）：`GpuPowerProbe.cpp` 接入 `gpu-acd` 启动开关（默认 `0`，可 `gpu-acd=1` 启用 SM8550 A740 ACD 表）。
+    - 主机测试全绿：`check-wifi-awdl-host.py`（1665 项）、`check-cpufreq-snapshot-host.py`（21 套件）、`check-thermal-policy-host.py`、`check-gpu-dcvs-policy-host.py`、`check-gpu-power-host.py`。
+  - **工作区工具（`2890617`）**：新增 `scripts/nm-perf/sheng_power_probe.sh`、升级 `scripts/nm-perf/cp2077_bench.sh`（`MID` 移至 `t=85s` 真正中段并采集 `[thermal lmh]` + 电池 `mV/mA/mAh/temp`）、修复 `scripts/nm-perf/run_pm4_matrix.sh` 的 macOS bash 3.2 路径并加入 `PREFER_SYSMEM_1X=0`。
+- **已构建并离线校验的 RAM 启动镜像（Not run on hardware，等用户同意后 `fastboot boot`）**：
+  - 内核 `kernel.macho` SHA-256 `599136100751a5390a552e7dac6c4bc6dc5db410b11c020e6e832a238de34898`（`__TEXT` 余量 **`+17,893 B`**，`check-kernel-archive-flags.py` OK，个人 Data UUID `9862D68A…` 完整保留）；驱动 `driver_rev=7c88cac…`、`cdhash=41a0e34b…`（trustcache 命中，`objc_sync_imports=0`）。
+  - 主对照镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88by-e0-sysmem1x-12g.img`（`210,915,328` B，SHA-256 `28127146190c24b5191b4acb31086c61189410d82518c76a4eb861092afd32f5`，参数严格匹配 `scripts/baselines/awdl-on.args`）。
+  - 实验变体镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88by-e0-span1-acd-diag-12g.img`（`210,915,328` B，SHA-256 `b46cacbcde21b20a65643f3870241e41ca41985d982e32517515f14c21c36fb3`，同内核同驱动，附加 `gpu-dcvs-span=1 gpu-acd=1 diag=1` 用于一次测 `ACD` 并读出 SM8550 `armcpu_psci[0..3]` 为 Wave E1-3 `PSCI CPU_SUSPEND` 铺路）。
 
 ### 0-cd88bx. GPU 发热与 Wave 3B 调参：后台精简未生效，`gpu-dcvs-span` 与 10.32 GiB 固件已上机；至今没有在公平条件下超过 `cd88bu` 的 18.95（2026-12-10 15:50）
 
