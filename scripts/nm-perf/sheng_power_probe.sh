@@ -43,13 +43,19 @@ LOG="$OUT/samples.txt"
   t 'pmset -g | grep -E "^ (sleep|displaysleep|powernap|tcpkeepalive|lowpowermode|SleepDisabled)" || true; sysctl -n kern.unixnu_pm_settings; ifconfig awdl0 2>/dev/null | head -1 || true'
 } >> "$LOG"
 
-for (( i=0; i<=COUNT; i++ )); do
-  {
-    print "== SAMPLE $i t=$(( i * INTERVAL ))s"
-    t 'sysctl -n kern.unixnu_charger_diag | head -2; sysctl -n kern.unixnu_cpufreq | head -6; sysctl -n kern.unixnu_disp_diag | grep -E "^\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake)\]"'
-  } >> "$LOG"
-  (( i < COUNT )) && sleep "$INTERVAL"
-done
+# Run the entire sampling loop inside a single persistent SSH session so per-sample
+# Ed25519 KEX handshakes do not spike d1 inside the 8-16 ms cpufreq window.
+TO=$(( SECONDS_TOTAL + 60 )) t "sh -c '
+  i=0
+  while [ \$i -le $COUNT ]; do
+    echo \"== SAMPLE \$i t=\$(( i * $INTERVAL ))s\"
+    sysctl -n kern.unixnu_charger_diag | head -2
+    sysctl -n kern.unixnu_cpufreq | head -7
+    sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci)\\]\"
+    if [ \$i -lt $COUNT ]; then sleep $INTERVAL; fi
+    i=\$(( i + 1 ))
+  done
+'" >> "$LOG"
 
 {
   print "== AWDL_LOG"
@@ -71,7 +77,9 @@ samples = text.split("== SAMPLE ")[1:]
 mvs, mas, mws, temps, cycs = [], [], [], [], []
 d0s, d1s, d2s, l3s, mems = [], [], [], [], []
 seqs, times_s, pens, panel_offs, gpu_lvls, gpu_busys, gpu_ts, cpu36_ts = [], [], [], [], [], [], [], []
-ifpc_off, ifpc_on, ifpc_fw, ifpc_fr = [], [], [], []
+ifpc_off, ifpc_on, ifpc_fw, ifpc_fr, ifpc_pauses, ifpc_resumes, ifpc_states = [], [], [], [], [], [], []
+psci_pd, psci_att, psci_inl, psci_err, psci_mig, psci_skt, psci_sks = [], [], [], [], [], [], []
+psci_meta = ""
 g1s, g2s = [], []
 
 for s in samples:
@@ -103,10 +111,18 @@ for s in samples:
     m = re.search(r"\[gpu dcvs\] level=(\d+).*?busy=(\d+)%", s)
     if m:
         gpu_lvls.append(int(m.group(1))); gpu_busys.append(int(m.group(2)))
-    m = re.search(r"\[gpu ifpc\] en=(\d+) active=(\d+) gx=0x[0-9a-f]+ off=(\d+) on=(\d+) fw=(\d+) fr=(\d+)", s)
-    if m and int(m.group(2)) == 1:
+    m = re.search(r"\[gpu ifpc\] en=(\d+) active=(\d+) gx=0x[0-9a-f]+ off=(\d+) on=(\d+) fw=(\d+) fr=(\d+)(?:.*?pauses=(\d+) resumes=(\d+))?", s)
+    if m and int(m.group(1)) == 1:
+        ifpc_states.append(int(m.group(2)))
         ifpc_off.append(int(m.group(3))); ifpc_on.append(int(m.group(4)))
         ifpc_fw.append(int(m.group(5))); ifpc_fr.append(int(m.group(6)))
+        if m.group(7) is not None:
+            ifpc_pauses.append(int(m.group(7))); ifpc_resumes.append(int(m.group(8)))
+    m = re.search(r"\[cpu psci\] mode=(\d+) ready=(\d+) probe_rc=(-?\d+) att=(\d+) pd=(\d+) inl=(\d+) err=(\d+) last=(-?\d+) mig=(\d+) skt=(\d+) sks=(\d+) gicr=(\d+) \| pd_cpu=(\S+)", s)
+    if m:
+        psci_meta = f"mode={m.group(1)} ready={m.group(2)} probe_rc={m.group(3)} last={m.group(8)} gicr={m.group(12)} pd_cpu={m.group(13)}"
+        psci_att.append(int(m.group(4))); psci_pd.append(int(m.group(5))); psci_inl.append(int(m.group(6)))
+        psci_err.append(int(m.group(7))); psci_mig.append(int(m.group(9))); psci_skt.append(int(m.group(10))); psci_sks.append(int(m.group(11)))
     m = re.search(r"\[thermal\] .*?cpu3-6 ([0-9.]+)/.*?gpu ([0-9.]+)/", s)
     if m:
         cpu36_ts.append(float(m.group(1))); gpu_ts.append(float(m.group(2)))
@@ -132,5 +148,8 @@ if gpu_lvls:
 if len(ifpc_off) >= 2:
     doff = ifpc_off[-1] - ifpc_off[0]; don = ifpc_on[-1] - ifpc_on[0]
     pct_off = (100.0 * doff / (doff + don)) if (doff + don) > 0 else 0.0
-    print(f"  GPU IFPC: gx_off={pct_off:.1f}% ({doff}/{doff+don} ticks) | fenced_writes=+{ifpc_fw[-1]-ifpc_fw[0]} retries=+{ifpc_fr[-1]-ifpc_fr[0]}")
+    pstr = f" pauses=+{ifpc_pauses[-1]-ifpc_pauses[0]} resumes=+{ifpc_resumes[-1]-ifpc_resumes[0]}" if len(ifpc_pauses) >= 2 else ""
+    print(f"  GPU IFPC: state={ifpc_states} gx_off={pct_off:.1f}% ({doff}/{doff+don} ticks) | fw=+{ifpc_fw[-1]-ifpc_fw[0]} fr=+{ifpc_fr[-1]-ifpc_fr[0]}{pstr}")
+if len(psci_att) >= 2:
+    print(f"  CPU PSCI: {psci_meta} | +att={psci_att[-1]-psci_att[0]} +pd={psci_pd[-1]-psci_pd[0]} +inl={psci_inl[-1]-psci_inl[0]} +err={psci_err[-1]-psci_err[0]} +mig={psci_mig[-1]-psci_mig[0]} +skt={psci_skt[-1]-psci_skt[0]} +sks={psci_sks[-1]-psci_sks[0]}")
 PY
