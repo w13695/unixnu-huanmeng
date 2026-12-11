@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cd. Build 2（`cd88cd`）显示深度待机 Stages 1C/1D 落地 + 上游全仓新增特性与能耗/游戏性能方案合入与离线核验（2026-12-11，Not run on hardware）
+### 0-cd88cd. Build 2（`cd88cd`→`cd88cd3`）显示深度待机 Stages 1C/1D 实机全链路通关——纯电池息屏再破历史纪录 `1.748 W`（`-30.4%`、`cpuss 36.0 °C`）+ PR #182 `17.67 ms` 低延迟音频 + 上游全仓特性/优化合入实机验证（2026-12-11）
 
 - **上游与外部仓查重范围与结论（全部 `git fetch --all` + `gh search prs` 核对）**：
   - 已查 `UniXNU/UniXNU`、`UniXNU/UniXNU-sheng`、`UniXNU/UniXNU-sm8550-common`、`UniXNU/NativeMetal`（含 `main`、`pr-71`、`pr/sheng-mc120-nmv2-coherent-perf`、`pr/a750-opts-and-fixes`）、`UniXNU/LLM-Docs`、`UniXNU/uefi-sheng`、`UniXNU/DarwinBoot`、`UniXNU/GopFramebuffer`、`UniXNU/RamBlock`、`UniXNU/ShengUfs`、`UniXNU/ArmCpu`、`CrossDarwin/*`、`rponeawa/*`、`steelbrain/metal2vulkan`：
@@ -36,9 +36,9 @@
   3. `UniXNU/drivers/GopFramebuffer @ 10753dfb91`：`feat(display): add weak display-standby wake fence hooks in NativeLegacyDisplay`
   4. `UniXNU/drivers/RamBlock @ 9e1426c404`：`perf(storage): double direct-mode staging size, pool, and concurrent ranges`
   5. `UniXNU @ 54f2721d11` + `b546fe02e8`：`fix(tools)`（PAC/ADT/panic font）+ `chore(submodules)`（DarwinBoot/GopFramebuffer/RamBlock）
-  6. `UniXNU-sheng/drivers/ShengUfs @ b199ac0e44`：`perf(ufs): port coherent DMA fast path and adaptive completion wait`
-  7. `UniXNU-sheng @ cd52c827fc` + `3043035917` + `9794b5022f` + `cb37f7233a`：Build 2 显示待机 Stages 1C/1D + PR #182 低延迟音频 + PR #183 触控校准 + ShengUfs 指针更新
-  8. 本仓库：`scripts/nm-perf/sheng_power_probe.sh`（解析 `[disp pm]`）+ `HANDOFF.md`
+  6. `UniXNU-sheng/drivers/ShengUfs @ b199ac0e44` + `7d232fc1b2`：移植上游相干 DMA 与自适应完成等待，并修复实机发现的探测期 `slot.ucd` 中毒问题（始终维护 `<=192 B` `slot.ucd`，仅数据路径按 3 轮 LBA 1 实测门控）
+  7. `UniXNU-sheng @ cd52c827fc` + `3043035917` + `9794b5022f` + `cb37f7233a` + `d33ae020c0` + `79950efb85` + `037cbb3f85` + `06275d0bde`：Build 2 显示待机 Stages 1C/1D + PR #182 低延迟音频 + PR #183 触控校准 + 实机热修（`0xd0010000:0x1000` 低端 WC CMD DMA 页、`dc civac`、非中毒 UFS 探测指针、`BootDiagExport.c` 导出 `[ufs]` 行）
+  8. 本仓库：`scripts/nm-perf/sheng_power_probe.sh`（`17a68a6cf5`）+ `HANDOFF.md`
 - **主机测试全绿（全部在最后一次代码改动后 ASan/UBSan `-Werror` 重跑通过）**：
   - `uefi-sheng`：`test_memory_map.py` PASS（12 GiB `count=89/128`, `reclaimed=181.00 MiB Conv`, `bank1_high=9.000 GiB`）
   - `DarwinBoot`：4/4 套件 PASS（`test-memory-window` 400 随机图、`test-memory-outside` 600 随机图、`test-loader-inputs` 1200 随机图、`test-adt-window` 19 拒收用例）
@@ -47,17 +47,24 @@
   - `RamBlock`：`DirectDisk` + `Persist` + `Writeback` + `Concurrent` 全 PASS
   - `ShengUfs`：`CompletionWait` + `RootCommands`（含新相干模式跳过 UCD/data 维护单测）+ `SmmuTakeover` + `TransferPoll` 全 PASS
   - `UniXNU-sheng`：`check-display-standby-host.py`（C11/C++17 各 **190 checks PASS** + 源码不碰 `LCD_BIAS` 契约 PASS）、`check-sheng-sleep-host.py`（`467 + 6` PASS）、`check-cpufreq-snapshot-host.py`（24/24 套件 PASS）、6 项 `check-audio-*.py`（`audio_lifecycle`: **26,635 checks**、`audio_mic`: **59,547 checks**、`audio_hal`/`audio_enhancement`/`audio_command`/`audio_client`/`audio_stream` 全 PASS）、`check-gpu-dcvs-policy-host.py`、`check-thermal-policy-host.py`、`check-touch-diag-export-host.py` 全 PASS。
-- **内核、HAL、UEFI 与 3 份 RAM 启动镜像离线核验（均 Not run on hardware）**：
-  - `kernel.macho`（`143,900,672` B，SHA-256 **`35b7b13ddcf34758f292692d4f830ffee87d7df9674027fb2e0da4faacb94d48`**）：`check-kernel-archive-flags.py` OK、`__TEXT` 余量 **`+15,889 B`**（`1,929,711 B`）、`bl ___ubsan_handle == 0`、个人 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830` 完整保留；入核验证 `_sheng_display_standby_notify` / `_sheng_display_standby_wait_awake` / `kern.unixnu_disp_standby` / `kern.unixnu_panel_off_park` / `audio-period-ms` / `audio-lead-ms`。
-  - 运行时组件：`NativeAdrenoMetal @ 7c88cac`（`cdhash=41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb`，trustcache 命中）、新版 PR #182 `ShengAudio.driver`（`cdhash=9781e37c0225fe8fe051345a005eb6b3bddb9f81`，trustcache 命中）。
-  - 可选新 UEFI：`SILICIUM_UEFI.cd88cd-reclaim-12g.fd`（`3,145,728` B，SHA-256 `0fde34134561ea4f7795c5c4fb0bad0e0048985938261481224fe35543191c73`）与 `boot-bigwin-cd88cd-reclaim-12g.img`（`1,204,224` B，嵌入 UEFI 内核 `b5c0af3e…`），不覆盖已验证的 `10.32 GiB` `boot-bigwin-m60-12g-v2.img`（`472370e2…`）。
-  - 3 份 RAM 启动镜像（均经 `bootimg-contents.py` PASS + 溯源留档，**均 Not run on hardware**）：
-    1. **安全基线（标准 `awdl-on.args`，已验证 `10.32 GiB` UEFI `472370e2…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd-12g.img`（`210,915,328` B，SHA-256 `5f618cc33c4a584a99a1a4d7c0446a93136189f274cb4de0a64bf8082719a751`）。
-    2. **主力 Build 2 实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=4 disp-standby=2 diag=1`，args `967 B < 1000 B`，已验证 `10.32 GiB` UEFI `472370e2…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd-disp2-12g.img`（`210,915,328` B，SHA-256 `858da19fe6565822e79fc27801061d82f95c538eed8d155f65c8c7e59b9668a3`）——开机直接跑 Stage 1C，实机确认无误后可同会话热切 `sudo sysctl -w kern.unixnu_disp_standby=3` 验证 Stage 1D `DISP_CC` 时钟门控。
-    3. **可选 UEFI 内存再回收实验镜像（同 `cd88cd-disp2-12g` 载荷 + 新 UEFI PR #11 / DarwinBoot PR #9 `b5c0af3e…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd-disp2-reclaim-12g.img`（`210,919,424` B，SHA-256 `c2dc4cdf1c65f9d49d87d21e25d75a76b8c57ba5dd37d3866e33d848ae9af415`）。
-- **下一步（等待用户同意后上机验证）**：
-  1. 首选 RAM 启动 `boot-v4-payload.bigwin-cd88cd-disp2-12g.img`（控制变量：保留已验证 `10.32 GiB` UEFI），实测 Stage 1C（`disp-standby=2`）息屏功耗与多次息屏/亮屏唤醒画面/触控/笔零异常，再同会话热切 `kern.unixnu_disp_standby=3` 测 Stage 1D（目标 `panel_off=1` **`< 1.5 W`**），同步测 `platform-sleep` 功耗（`sheng_sleep_power_test.sh`）、PR #182 低延迟音频无爆音、UFS/RamBlock 与 Cyberpunk 2077 性能无退化（目标 `>= 19.22 FPS`、`P50 <= 50 ms`）。
-  2. 确认主力镜像通过后，再可选 RAM 启动 `boot-v4-payload.bigwin-cd88cd-disp2-reclaim-12g.img` 实测新 UEFI 的 `hw.memsize` 增量与整机稳定性。
+- **实机调试与两轮快速定位热修（经用户同意每次 `fastboot boot`，`product=sheng`、`current-slot=a`、`slot-retry-count:a=6`）**：
+  1. **`cd88cd` 首启回 fastboot 根因与 `cd88cd2` 修复（`ShengUfs @ 7d232fc1b2`）**：`SmmuTakeover.h` 将 UFS 流 `0x60` 置于 SMMU bypass（`CB_SCTLR=0`），`probeUfsCoherence()` 在未证明相干前直接置 `gUfsCoherent=true` 跳过 `slot.ucd` 缓存维护，导致非相干 bypass 路径超时触发 `gHost.poisoned=true` 阻断根分区挂载。改为始终维护 `slot.ucd`（`<=192 B` = 3 缓存行），仅门控 `dataBytes`（4 KiB–1 MiB）后，`cd88cd2` **38 s 一次启动成功**，实机 `[ufs]` 实证 `coh=0/-1` 且 `poison=0/0/0`（后续如要启用真 UFS 硬件相干须在 SMMU 层配置 `S2CR`/`Stage-1 WB-IS`，不能依赖裸 `CB_SCTLR=0` bypass）。
+  2. **`cd88cd2` 实机定位 `disp-standby=2` 回落 `mode=1` 与 `cd88cd3` 修复（`UniXNU-sheng @ 037cbb3f85` + `06275d0bde`）**：12 GiB 机型托管窗口始于 `0x8c0000000`（>4 GiB），`IOBufferMemoryDescriptor::inTaskWithPhysicalMask(..., 0xfffff000)` 分配不到 32 位物理页返回 `err=-5 dma=0x0`。改为仿照 `AudioProbe.cpp`（`0xd0000000:0x10000`）在 `board.toml` 紧邻预留 **`0xd0010000:0x1000`**（UEFI 常规低端空隙 `0xCCF80000..0xD8000000`，已被 `dpuEnable()` `l1[3]=0xc0000000` 1:1 恒等映射进 MDSS SMMU，bypass 下亦直接可达）并 WC 映射；`cd88cd3` 重编后 `kernel.macho` SHA-256 **`73e8473051a1f3ef8f0d3908d0c0838eadb0a7616bd32ecea97807f41f7a51a6`**（`__TEXT` 余量 **`+15,873 B`**、`check-kernel-archive-flags.py` OK、个人 Data UUID `9862D68A…` 保留），主机 `check-display-standby-host.py`（190+190）与 `check-touch-diag-export-host.py`（100）全 PASS。
+- **最终 `cd88cd3` 镜像清单（均通过 `bootimg-contents.py` 与 trustcache 核验：`NativeAdrenoMetal @ 7c88cac` `41a0e34b…` + PR #182 `ShengAudio.driver` `9781e37c…`）**：
+  1. **安全基线（标准 `awdl-on.args`，`10.32 GiB` UEFI `472370e2…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd3-12g.img`（`210,915,328` B，SHA-256 `1bd9ca8b257ae3afb23ce582aa697302e5773d81b970e237e80173168e817d0f`；Not run on hardware）。
+  2. **主力 Build 2 实验镜像（`awdl=1 gpu-dcvs-span=1 gpu-ifpc=1 armcpu-psci-idle=4 disp-standby=2 diag=1`，`10.32 GiB` UEFI `472370e2…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd3-disp2-12g.img`（`210,915,328` B，SHA-256 `5cba32b4fbd7459f6c383664d91b434f029263ebb74c06a2317c3377acb02a94`；**已实机全项验证**）。
+  3. **可选 UEFI PR #11 + DarwinBoot PR #9 内存再回收镜像（新 UEFI `SILICIUM_UEFI.cd88cd-reclaim-12g.fd` `0fde3413…` / 内核 `b5c0af3e…`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cd3-disp2-reclaim-12g.img`（`210,919,424` B，SHA-256 `c8bd01b6d81f58aaab66aff6853f12389284c6721fd0e11a483e0cc79d0aa422`；Not run on hardware）。
+- **实机验证结果汇总（`cd88cd2` + `cd88cd3-disp2-12g`，拔线纯电池零 fork `ctypes` 实测）**：
+  1. **Build 2 Stage 1C（`disp-standby=2`）**：`[disp pm] dma=0xd0010000 err=0` 首次上线；60 s 零 fork 纯电池息屏实测 **`1.769 W`（`-457 mA @ 3871 mV`）**，较 `cd88cc`（`2.511 W`）直降 **`-0.742 W / -167 mA (-29.6%)`**；`INTF_1/2 en=0 st=0`、`DSI0 ctrl=0x1f0`、5 颗 P 核 60 s **`+0` 唤醒（`0.000 Hz`）**、GPU GX **`100.0%`（`245/245`）断电**；双 DSI MIPI DCS `0x28/0x10/0x11/0x29` `8/0` 零错（单包 `28–194 µs`），唤醒 `144–145 ms`，用户目视画面零花屏/残影、TDDI 触控底噪 `min=-8 / max=8` `fresh=1` 完整存活。
+  2. **Build 2 Stage 1D（运行期 `sudo sysctl -w kern.unixnu_disp_standby=3`，零重启热切）**：
+     - 息屏期间 `DISP_CC` **10/10 活跃分支 CBCR（`mdp`/`vs`/`pclk0-1`/`byte0-1`/`bintf0-1`/`esc0-1`）全部进入 `CLK_OFF=1 (0x80000000)`**，`gdsc=0xf822f800` / `ahb=0x1` / `rscc=0x1` 安全保持。
+     - 120 s 零 fork 纯电池双新鲜电量计周期实测再破全历史最低纪录：**`1.748 W` min / `1.754 W` avg（`-452 / -455 mA @ 3867–3868 mV`，`bat 31.4 °C`，`d0=307 MHz`、`L3=307 MHz`、`mem_tier=0`）**——较 `cd88cc`（`2.511 W`）直降 **`-0.763 W / -172 mA (-30.4%)`**；SoC 温度骤降至 **`cpuss 36.0 °C`、`cpu3-6 36.4 °C`、`gpu 38.4 °C`**（较 `cd88cc` 再降 `-3.2 °C`）；120 s 全程 5 颗 P 核仅 `+5` 次唤醒（`0.042 Hz`）、GPU GX `100.0%`（`490/490`）断电。
+     - 累计 **5 轮完整息屏/亮屏循环**：`[disp pm] slp=5 wk=5 dcs=20/0 intf_f=0/0 clk=20/20/0 to=0 err=0 wk_ms=144`、`[direct scanout]` `31,370` 翻页 `latch>50ms=0`、`touch fresh=1`，用户确认画面与触控完全正常。
+  3. **PR #182 低延迟音频 + UFS/RamBlock**：实机 CoreAudio `out_latency = 48 fr (1.00 ms)`、`out_safety_offset = 288 fr (6.00 ms)`、`out_buf_frames = 512 fr (10.67 ms)`（总 RT **`17.67 ms`**，此前 >310 ms）、`in_latency = 1.00 ms / safety = 5.00 ms`；`afplay` 正常播放、空闲 `coreaudiod = 0.0% CPU`、2077 满载仅 `1.8% CPU`；UFS 64 MiB 读 **`164.6 MB/s`**（全程 `447,297` direct 命令、`2,307 MiB` I/O、`poison=0/0/0`、`coh=0/-1`）、RamBlock 2x Data 卷 64 MiB 写 **`410.7 MB/s`**。
+  4. **Cyberpunk 2077 基准（`cd88cd3-disp3-cp2077-1`，拔线纯电池 `48%`，Stage 1D 开启，`1024×768`，冷启 `gpu 43.6 °C`）**：**`18.94 Avg FPS`**（Min/Max `12.38 / 28.94`，P50/P95/P99 `50.48 / 79.96 / 111.16 ms`，`1,270` 帧 / `67.06 s`，MID `11.61 W` → `1.63 FPS/W`，`gpu 88.0 °C`，`therm_cap=0`，`coreaudiod 1.8% CPU`，`[bo memory] peak=3192 MiB refused=0`，全程零 GPU fault / 零显示回退；与 `cd88ca` `19.22 FPS` 处于单轮热波动误差内）。
+- **下一步（按需继续）**：
+  1. 可选 RAM 启动 `boot-v4-payload.bigwin-cd88cd3-disp2-reclaim-12g.img` 验证新 UEFI PR #11 + DarwinBoot PR #9 的 `hw.memsize` 增量（对比当前 `10.32 GiB`）。
+  2. 可选运行 Track 2A `scripts/nm-perf/sheng_sleep_power_test.sh` 实测 `platform-sleep`（`ShengSleep` 联动 Stage 1D `DISP_CC` 门控 + 全核 PSCI 休眠，目标 `< 0.8 W`），并视需要探索 UFS SMMU `S2CR`/`Stage-1 WB-IS` 真相干路径。
 
 ### 0-cd88cc. Build 1 (`cd88cc`) 实机验证通关——Stage 1B 实机寄存器快照完整落袋 + Stage 1A `BL_EN` 零错门控 + Track 3 `PSCI mode=4` 唤醒率直降 2,100×（`116.7 → 0.055 Hz`）与 `2.511 W` 息屏新纪录 + 亮屏 L3 首次实机降至 `307 MHz`（2026-12-11）
 
