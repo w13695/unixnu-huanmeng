@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-11
+更新时间：2026-12-12
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,79 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88cf. Wave C：息屏/亮屏能耗再优化、深睡第一阶段、游戏（ACD 通知 AOSS、4 MiB 传输上限）——代码与主机测试完成，镜像待构建（Not run on hardware，2026-12-12）
+
+计划见 [`docs/superpowers/plans/2026-12-12-sheng-power-game-wave-c.md`](docs/superpowers/plans/2026-12-12-sheng-power-game-wave-c.md)。
+
+- **`cd88ce5-psci4-t2t3-reclaim-12g` 实机记录**：开机 2026-12-11 00:55 PST，分析到 07:25，共 6.5 h。数据来自平板的 PowerLog 拷贝、`pmset -g log` 和内核计数，均为只读获取。
+  - **合盖真休眠** 5 h 56 min：
+    - 电量 81.7% → 70.3%，约 1050 mAh，均耗约 **0.73 W**（0.70–0.76 W），每小时约 1.9%，计数 `[sleep] sleeps=1`。
+    - 比 `cd88cd5` 用 60 s 测的 1.137 W 低。两者测法不同（6 h 电量差 vs 60 s 瞬时）；电量计只精确到 1%（约 ±0.03 W），且休眠中电池从 32.7 °C 降到 19.6 °C。
+  - **息屏未休眠**：稳态 **1.33–1.38 W**（每小时 3.4–3.5%），比 `cd88cd5` Stage 1D 的 1.748 W 低约 0.4 W。这期间后台的 Gemini 桌面应用约占 65% 单核。
+  - **亮屏**：约 4.8 W（Steam、活动监视器开着）。登录后开机自启的应用一起启动，4 min 内均耗 10 W，`cpu3-6` 最高 96.3 °C，`d1`/`d2` LMh 各降频 4 次。
+  - **已上机证明的 T2/T3 部分**：
+    - UFS AH8：`ah8=1/15ms/0xc0f`，`coh=1/1 poison=0/0/0`；
+    - Wi-Fi ASPM：`en=1`；
+    - DPU VBlank：`irqs=26032 spur=0 fault=0`；
+    - 显示待机：`slp=3 wk=3 err=0 to=0`；
+    - 连续运行 6.5 h 以上无异常。
+  - **未上机**：
+    - DFPS：本镜像没开；
+    - 指纹按需供电；
+    - 混合 PSCI mode 5：`cd88ce5-bright-idle` 里只有 `pd=135`，`sks` 却每秒涨十万级，所以没进本镜像。
+  - **亮屏空闲功耗的根因**：任意两次 GPU 提交间隔不到 64 ms 就会置 `framing`，WindowServer 合成也算，结果 DDR 被拉到 tier 2（68.8 GB/s + ACV perfmode），L3 被拉到顶档 1804.8 MHz。见 C1。
+  - **电池档设置**：`pmset -b sleep 0`、`powernap 1`、`tcpkeepalive 1`，息屏从不自动休眠。见 C2。
+- **基线存档**：平板现跑的 `cd88ce5` 源码之前没有提交，这次补成提交：
+  - `ShengUfs 65640b4`：Stage-1 一致性下请求列表保持 WB-IS，并预留专用 SMMU bank；
+  - `UniXNU-sheng 9bd5d89`：DFPS AVR 按行数编程；
+  - `UniXNU-sheng bb053fc`：息屏和休眠时清除自动充电旁路；
+  - `UniXNU-sheng dbaf173`：显示唤醒后重载 TDDI 固件；
+  - `UniXNU-sheng 334fcb0`：ShengUfs 指针更新。
+- **Wave C 提交**（零 AI 署名，未碰 9 份策略文件，均未推送）：
+  - **C1 亮屏，`UniXNU-sheng 9abafe9`**：新增 `bright_save=2`。
+    - 判定为桌面合成：`framing` 成立，且没有持续渲染负载、没有 HID boost、GPU 低于 40%、没有核 ≥ 70%。
+    - 桌面合成时 DDR 用 tier 1（34.4 GB/s，去抖保持 240 ms），L3 用一半（有核 ≥ 35% 时用三分之二）；游戏和交互不变。
+    - 默认值仍为 1。用 `cpufreq-bright-save=2` 或 `sudo sysctl -w kern.unixnu_bright_save=2` 开启，`kern.unixnu_cpufreq` 里的 `desk=` 记录命中的窗口数。
+  - **C2 息屏，工作区 `eb45326`**：`scripts/tablet-power-policy.sh --check|--apply|--revert`。
+    - 电池档策略：`sleep 5`、`powernap 0`、`tcpkeepalive 0`；
+    - `--apply` 由用户在平板上输 sudo 密码；
+    - 测功耗脚本支持 `TABLET_ADDR`。本地存的平板地址已过期，脚本会固定校验原主机密钥。
+  - **C3 深睡第一阶段**：`ArmCpu dceb852`、`UniXNU 10074d62`、`UniXNU-sheng 2693c1c`。
+    - 新增 `platform-sleep-psci=<power_state>`，默认关。例如 `0x41000044`，即 SM8550 簇断电。
+    - 休眠时主核用 `CPU_SUSPEND(state, 复位向量)` 代替 WFI。提前返回就照常检查中断；出错就在本次休眠里退回 WFI。
+    - 真断电后经 `start_cpu → arm_init_cpu` 唤醒（`cpu_sleep()` 已把主核复位处理程序设成 `start_cpu`）。`initCPU` 在唤醒分支里补做原循环后的清理：GPIO 中断使能、GIC 使能、从 ISPENDR 读出唤醒源、重分配器和 CPU 接口。
+    - 深睡期间关闭 Gunyah 看门狗（`boot_reset_watchdog_sleep_suspend/resume`），醒后重开并喂狗；关不掉就留在 WFI。
+    - 计数在 `[sleep psci]`。
+  - **C4 游戏，`UniXNU-sheng b00b4d3`**：`gpu-acd=1` 时，GMU 冷启动确认 ACD 阶段之后，经 AOSS QMP 发 `{class: gpu, res: acd, val: 1}`，让 AOP 降低 GX 电压裕量（Linux `a6xx_gmu.c` 也这样做；caihong 有同样代码）。
+    - QMP 邮箱归 ADSP 线程所有，新增 `qcom_qmp_request_step` 和 `sheng_aoss_qmp_send`；
+    - 计数在 `[gpu acd]`。
+  - **C5 游戏，`RamBlock 213225e` + `UniXNU 9a6471de`**：块设备声明 4 MiB 读写上限、1024 段。原来 IOBlockStorageDriver 默认把请求拆成 128 KiB。
+- **主机测试**（最后一次改动后跑过）：
+  - ArmCpu：`check-sleep-host.py`（1053 checks）、`check-psci-idle-host.py`、`check-mmio-access.py` 全 PASS；
+  - UniXNU-sheng 以下都 PASS：
+    - `check-cpufreq-snapshot-host.py`（含新场景 `desktop-compose-save` 22 checks）；
+    - `check-adsp-host.py`（4197 checks，含 QMP 请求）；
+    - `check-sheng-sleep-host.py`、`check-gpu-power-host.py`、`check-gpu-dcvs-policy-host.py`；
+    - `check-display-standby-host.py`、`check-thermal-policy-host.py`、`check-battery-host.py`、`check-touch-diag-export-host.py`；
+  - ShengUfs 4/4 ASan/UBSan PASS；RamBlock `direct`/`persist`/`writeback`/`concurrent` PASS。
+  - 跑不起来的，原因都是缺子模块或数据文件，与本轮改动无关：
+    - `check-touch-host.py`：缺 `drivers/QcomGeniSpi`；
+    - `check-boot-diag-resume.py`：缺 `kits/sheng/BootProgress.c`；
+    - `check-sheng-gmu-startup.py`：缺 `scripts/data/adreno-inputs.json`。
+  - ArmCpu.cpp 和 RamBlock 改动用 SDK 头加 XNU 私有头只做了语法级检查，改动前后诊断数相同；RamBlock 的属性段单独编过无告警。**真正编译要等内核构建。**
+- **阻塞**：外置构建盘 `12873` 没接上。`UniXNU-build.sparsebundle` 还以 disk6 附着，但卷没挂载。接回后先 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`，再构建内核和镜像。
+- **上机测试矩阵**（每一步都须用户当次同意）：
+  1. **`cd88cf-full`**：在 `cd88ce5-psci4-t2t3` 的参数上加 `cpufreq-bright-save=2 disp-dfps=1 fp-idle-power=1`。
+  2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
+  3. **深睡**：单独一张镜像，加 `platform-sleep-psci=0x41000044`。
+     - 合盖 10 min，要看到 `[sleep psci] pd>0 err=0`、`wdt_off == wdt_on`、唤醒正常，再和 0.73 W 对比。
+     - 唤不醒时只能长按电源键，因为看门狗那段时间是关的。
+  4. **ACD**：加 `gpu-acd=1`，要看到 `[gpu acd] ok=1`，再比较 2077 同频下的 GPU 功耗和温度。
+  5. **UFS**：测 64 MiB 顺序读和 2077 读档时间。若有提升，再做 C5 第二步：RamBlock 加多槽流水读接口，ShengUfs 用多条命令并发。
+  6. **休眠中 Wi-Fi 开/关各测一次**，量化 TODO-3.2 的上限，再决定是否做 MHI M3/L2。
+  7. **用户运行 `scripts/tablet-power-policy.sh --apply`**。
+- **更正**：§0-cd88cd 移植清单第 1 项写的"`UniXNU PR #377` / caihong v110"不对。UniXNU 没有 #377，caihong v110 是 `breezeczz/UniXNU-caihong` 的 commit `de73d3f27a`。
 
 ### 0-cd88ce. 亮屏全栈节能优化 T1（Wave B1）+ T2（外设总线）+ T3（硬件 DPU VBlank IRQ + NT36532E AVR 120↔60 Hz DFPS）代码、单测与 `cd88ce` 三档镜像构建离线审计全绿，待用户同意后上机验证（Not run on hardware，2026-12-11）
 
@@ -38,10 +111,10 @@
   - 真实 2.04 h 拔线息屏（`19:17:07 → 21:19:16`，`g1+g2: 2789 → 1715 mAh`，`30% → 19%`）均耗 **`1.955 W`（`5.4%/h`，折合 `~18 h`）**，高于 60 s 实验室息屏（`1.748 W`）`+0.21 W`、高于真休眠（`1.137 W`）`+0.82 W`；根因是电池档 `pmset -b sleep = 0` / `powernap = 1` / `tcpkeepalive = 1` 导致 2 小时内 **`[sleep] sleeps=0`** 从未进真休眠，且后台任务（`IntelligencePlatformCompute`/`BiomeAgent`/`Steam`/`unixnu-focus-pen`）持续唤醒 E 核。
   - 真休眠实测 `1.137 W` vs `< 0.8 W`（差距 `+0.34 W`）及 Android 级 `< 0.35 W` 的剩余大头：`ArmCpu` `sleepBootWait` 仅浅 `WFI`（未发 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，CX/MX 未塌缩，约 `0.4–0.5 W`）、WCN7850 休眠期未进 MHI M3 / PCIe L2（约 `0.15–0.20 W`）、`MDSS_GDSC` 与 TDDI `±5.8 V` 未断（约 `0.15 W`）。
 - **待办 TODO（按优先级推进）**：
-  - [ ] **TODO-1（当前步）**：上机 RAM-boot **`cd88ce`**（`cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`），逐项验证 T1（Wave B1 + 混合 PSCI `mode=5` + `focus-pen` 降回 `0%` CPU）、T2（UFS AH8 + Wi-Fi ASPM L1 + 指纹按需供电）、T3（硬件 DPU VBlank IRQ + `NT36532E` AVR `120↔60 Hz` DFPS），并实测亮屏静态、息屏及 `platform-sleep` 功耗。
-  - [ ] **TODO-2（Track 2B/2C 自动休眠策略，零代码降 `1.96 W → ≤ 1.14 W`）**：确认 `cd88ce` 休眠唤醒稳定后，配置电池自动休眠（如 `sudo pmset -b sleep 5 powernap 0 tcpkeepalive 0`）并验证长时无人值守自动进 `platform-sleep` 与干净唤醒。
+  - [ ] **TODO-1（部分完成，见 §0-cd88cf）**：T2 的 UFS AH8、Wi-Fi ASPM，以及 T3 的 VBlank，已在 `cd88ce5-psci4-t2t3` 上机证明；DFPS、指纹按需供电和 mode 5 还没上机。原计划：上机 RAM-boot **`cd88ce`**（`cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`），逐项验证 T1（Wave B1 + 混合 PSCI `mode=5` + `focus-pen` 降回 `0%` CPU）、T2（UFS AH8 + Wi-Fi ASPM L1 + 指纹按需供电）、T3（硬件 DPU VBlank IRQ + `NT36532E` AVR `120↔60 Hz` DFPS），并实测亮屏静态、息屏及 `platform-sleep` 功耗。
+  - [x] **TODO-2（工具已完成：`scripts/tablet-power-policy.sh`，等用户 `--apply`）（Track 2B/2C 自动休眠策略，零代码降 `1.96 W → ≤ 1.14 W`）**：确认 `cd88ce` 休眠唤醒稳定后，配置电池自动休眠（如 `sudo pmset -b sleep 5 powernap 0 tcpkeepalive 0`）并验证长时无人值守自动进 `platform-sleep` 与干净唤醒。
   - [ ] **TODO-3（深睡下探 `< 0.35 W` 过夜待机阶段）**：
-    1. `ArmCpu` `sleepBootWait` 接入 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，实现休眠期 CX/MX/AOSS 真塌缩（预计再降 `~0.4–0.5 W`）；
+    1. （第一阶段的代码已完成，见 §0-cd88cf C3，待上机；系统级 `0x4100c344` 加 RPMh 休眠集和 PDC 是下一阶段）`ArmCpu` `sleepBootWait` 接入 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，实现休眠期 CX/MX/AOSS 真塌缩（预计再降 `~0.4–0.5 W`）；
     2. `WifiProbe` / `Ath12kWifi` 接入休眠期 WCN7850 MHI M3 / PCIe L2（预计再降 `~0.15–0.20 W`）；
     3. 评估休眠期 `MDSS_GDSC` 断电 + 醒后冷重初始化（预计再降 `~0.15 W`，高风险单独验证）。
   - [x] **TODO-4（已于 2026-12-11 完成首批稳定特性大合并 PR 上游提交 + `LLM-Docs` 同步）**：已将全部已实机验证稳定的通用改进按仓库合并提交至 `UniXNU/*` 主线（均已全量主机 ASan/UBSan 单测 + `porting-record` CI 绿灯，不含未上机的 `cd88ce` 与本机 12 GiB 专有项）：`UniXNU/NativeMetal#73`（stacked on `#71`）、`UniXNU/GopFramebuffer#15`、`UniXNU/UniXNU-sheng#183`、`UniXNU/ArmCpu#9`、`UniXNU/ShengUfs#16`、`UniXNU/RamBlock#6`、`UniXNU/UniXNU#366` 及配套双语进度 `UniXNU/LLM-Docs#10`。后续按需复跑 `cd88cd5-disp3-reclaim-12g` Cyberpunk 2077 零回归核验。
