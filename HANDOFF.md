@@ -34,7 +34,17 @@
   - **安全兜底（`awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-safe-12g.img`（`210,915,328 B`，SHA-256 `5c92381bc7360d1a...`）
   - **分阶段 B1（10.46 GiB UEFI + T1 Wave B1 + Stage 1D + 可热切 T2/T3）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-b1-reclaim-12g.img`（`210,919,424 B`，SHA-256 `6c84e21c453052b7...`，`disp-standby=3 armcpu-psci-idle=5 cpufreq-bright-save=1`）
   - **全量 T1+T2+T3（10.46 GiB UEFI）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-full-reclaim-12g.img`（`210,919,424 B`，SHA-256 `c6d1da95b094875b...`，`disp-standby=3 armcpu-psci-idle=5 native-ufs-ah8=15 wifi-aspm=1 fp-idle-power=1 dpu-vblank=1 disp-dfps=1`，且 `cpufreq-bright-save=1` 默认开启）
-- **下一步**：等待用户确认切入 fastboot 并同意 RAM-boot `cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`，上机逐项 A/B 实测亮屏功耗与稳定性。
+- **实机 2 小时待机差距审计（`cd88cd5` 拔线实测，2026-12-11）**：
+  - 真实 2.04 h 拔线息屏（`19:17:07 → 21:19:16`，`g1+g2: 2789 → 1715 mAh`，`30% → 19%`）均耗 **`1.955 W`（`5.4%/h`，折合 `~18 h`）**，高于 60 s 实验室息屏（`1.748 W`）`+0.21 W`、高于真休眠（`1.137 W`）`+0.82 W`；根因是电池档 `pmset -b sleep = 0` / `powernap = 1` / `tcpkeepalive = 1` 导致 2 小时内 **`[sleep] sleeps=0`** 从未进真休眠，且后台任务（`IntelligencePlatformCompute`/`BiomeAgent`/`Steam`/`unixnu-focus-pen`）持续唤醒 E 核。
+  - 真休眠实测 `1.137 W` vs `< 0.8 W`（差距 `+0.34 W`）及 Android 级 `< 0.35 W` 的剩余大头：`ArmCpu` `sleepBootWait` 仅浅 `WFI`（未发 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，CX/MX 未塌缩，约 `0.4–0.5 W`）、WCN7850 休眠期未进 MHI M3 / PCIe L2（约 `0.15–0.20 W`）、`MDSS_GDSC` 与 TDDI `±5.8 V` 未断（约 `0.15 W`）。
+- **待办 TODO（按优先级推进）**：
+  - [ ] **TODO-1（当前步）**：上机 RAM-boot **`cd88ce`**（`cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`），逐项验证 T1（Wave B1 + 混合 PSCI `mode=5` + `focus-pen` 降回 `0%` CPU）、T2（UFS AH8 + Wi-Fi ASPM L1 + 指纹按需供电）、T3（硬件 DPU VBlank IRQ + `NT36532E` AVR `120↔60 Hz` DFPS），并实测亮屏静态、息屏及 `platform-sleep` 功耗。
+  - [ ] **TODO-2（Track 2B/2C 自动休眠策略，零代码降 `1.96 W → ≤ 1.14 W`）**：确认 `cd88ce` 休眠唤醒稳定后，配置电池自动休眠（如 `sudo pmset -b sleep 5 powernap 0 tcpkeepalive 0`）并验证长时无人值守自动进 `platform-sleep` 与干净唤醒。
+  - [ ] **TODO-3（深睡下探 `< 0.35 W` 过夜待机阶段）**：
+    1. `ArmCpu` `sleepBootWait` 接入 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，实现休眠期 CX/MX/AOSS 真塌缩（预计再降 `~0.4–0.5 W`）；
+    2. `WifiProbe` / `Ath12kWifi` 接入休眠期 WCN7850 MHI M3 / PCIe L2（预计再降 `~0.15–0.20 W`）；
+    3. 评估休眠期 `MDSS_GDSC` 断电 + 醒后冷重初始化（预计再降 `~0.15 W`，高风险单独验证）。
+  - [ ] **TODO-4（按需）**：在满血稳定版上复跑 Cyberpunk 2077 核验零回归（含 `+149 MiB` RAM + `318.5 MB/s` 相干 UFS），以及将通用上游改进拆分提 PR 并同步 `UniXNU/LLM-Docs`。
 
 ### 0-cd88cd. Build 2（`cd88cd`→`cd88cd5`）全栈实机通关——息屏 `1.748 W` / 真休眠 `1.137 W`（`-54.7%`）+ 新 UEFI 再增 `+149.11 MiB`（`10.46 GiB`）+ SM8550 Stage-1 WB-IS 真相干 UFS `coh=1/1`（读 `318.5 MB/s` `+93.5%` / 写 `765.6 MB/s` `+86.4%`）+ PR #182 `17.67 ms` 低延迟音频（2026-12-11）
 
