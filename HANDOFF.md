@@ -14,6 +14,23 @@
 
 ## 当前状态与最近里程碑
 
+### 0-cd88ce. 亮屏全栈节能优化 T1（Wave B1）+ T2（外设总线）+ T3（硬件 DPU VBlank IRQ + NT36532E AVR 120↔60 Hz DFPS）代码与全量主机单测完成，待接回 `/Volumes/12873` 外置盘构建镜像（Not run on hardware，2026-12-11）
+
+- **上游查重**：`git fetch --all` + `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`（VBlank IRQ / AVR DFPS / UFS Auto-Hibern8 / WCN7850 ASPM L1 / 亮屏混合 PSCI / focus-pen 忙等修复），没有现成实现；所有硬件寄存器严格对照固定基线 `ianchb/sm8550-mainline @ 42f3b40c`（`sm8550.dtsi`、`dpu_9_0_sm8550.h`、`dpu_hwio.h`、`dpu_hw_intf.c`、`mdss.xml`、`dsi.xml`、`panel-novatek-nt36532e.c`、`include/ufs/ufshci.h`、`ath12k/pci.c`）与 Qualcomm `sde_hw_intf.c` / `sde_encoder_phys_vid.c` / `dsi_ctrl_hw_cmn.c` 核验。
+- **已落地提交（全部零 AI 署名、未触碰 9 份策略文件、每项独立 boot-arg + root-only RW sysctl）**：
+  1. **T1（Wave B1 亮屏 SoC 调频 / DDR / GPU / 混合 PSCI / focus-pen 忙等修复）**：
+     - `ArmCpu @ 22614b4262`：新增 `ARMCPU_PSCI_MODE_HYBRID (mode=5)`——息屏复用 `mode=4` `parked_mask`，亮屏无活跃 GPU 渲染时允许零外设 SPI 核（X3 `CPU 7`、A510 `CPU 1..2`）在连续 `≥2` 次 `≥8 ms` 空闲后进入 `0x40000004` 断电。
+     - `UniXNU-sheng @ 75804aeadb`：`CpuFreqSnapshot.h` / `CpuFreqProbe.cpp` 新增 `cpufreq-bright-save=0|1`（`kern.unixnu_bright_save`）消除静态亮屏 `d1=1401 / d2=1708 MHz` 假锁、200 ms 静默后释放 `d0 768 MHz` 底频（HID 0 ms 瞬回）、DDR `mem_bcm` 非帧期 2 窗防抖 + `240 ms` hold；`GpuDcvsPolicy.h` / `GpuPowerProbe.cpp` 亮屏桌面 GPU 空闲底频 `L3 (348) → L1 (220 MHz)`（游戏期间保持 `L3`）；`scripts/focus-pen.c` 用 `nanosleep` 替换空 `CFRunLoopRunInMode` 忙等循环（修复实机空闲 `1.7% CPU` 消耗）。
+  2. **T2（外设总线节能：UFS AH8 + Wi-Fi PCIe ASPM L1 + 指纹按需供电）**：
+     - `ShengUfs @ 491b27675b`：新增 UFSHCI `CAP bit 23` 门控 + `AHIT (0x18)` 自动 Hibern8（`native-ufs-ah8=<ms>`、`kern.unixnu_ufs_ah8`、`[ufs] ah8=cap/ms/reg` 遥测）。
+     - `UniXNU-sheng @ 196d2b216c`：新增纯 C `ShengPowerBus.h` + `power_bus_host.cpp`；`WifiProbe.cpp` 固件加载并挂上多向量 MSI 后按 PCIe 规范（先 RC 后 EP 开启，先 EP 后 RC 关闭）支持 ASPM L1（`wifi-aspm=0|1`、`kern.unixnu_wifi_aspm`、`[wifi aspm]`）；`FingerprintProbe.cpp` 支持按需通断 `ldob9 (3.3 V)`（`fp-idle-power=0|1`、`kern.unixnu_fp_power`）并将空载 20 Hz (`50 ms`) 轮询降至 `200–500 ms`。
+  3. **T3（显示子系统：硬件 DPU VBlank IRQ + `NT36532E` 硬件 AVR 120↔60 Hz DFPS）**：
+     - `GopFramebuffer @ 1f19ba4fda` & `UniXNU @ 1ca0e6537d`：`NativeLegacyDisplay.cpp` 接入可选 `sheng_dpu_vblank_*` 硬件 VBlank 回调（`gop-hw-vblank=0|1`，零客户/零 pending latch 自动 disarm，0 空闲 IRQ）与 `sheng_disp_dfps_note_activity()` 翻转瞬时恢复 120 Hz。
+     - `UniXNU-sheng @ bfddb1e1e3`：`ShengDisplayStandby.{h,cpp}` 接入 MDSS `GIC_SPI 83`（INTID `115`）→ `MDP INTR_EN/STATUS/CLEAR` `BIT(27)`（`dpu-vblank=0|1`，带风暴保护与 Stage 1C/1D 时钟门控前后严格挂起/恢复），以及 `NT36532E` 硬件 AVR `120.6 ↔ 60.3 Hz`（`DSI0/1 VID_CFG0 BIT(29)` + `INTF_1/2 AVR_VTOTAL=2×1,652,896=3,305,792` 连续模式，零 PLL/PHY 重训、`disp-dfps=0|1|2`、`kern.unixnu_disp_dfps`、`[disp dfps]`/`[disp vblank]` 遥测）；`BootDiagExport.c` 暴露全部 5 个 root-only RW sysctl。
+- **全量主机 ASan/UBSan 单测（8/8 全部 PASS）**：
+  - `armcpu_psci_idle_host`（97 checks PASS）、`ShengUfs` 4/4（含 UFS AHIT）、`check-cpufreq-snapshot-host.py`（全部 24 场景含 `bright-save-policy` PASS）、`gpu_dcvs_policy_host`（含 `testBrightSaveDesktopFloor` PASS）、`power_bus_host`（22 checks PASS）、`check-display-standby-host.py`（C/C++ 各 210 checks PASS）、`GopFramebuffer` 3/3、`check-focus-pen-host.py` + `focus-pen.c` `-Werror` 零警告编过。
+- **当前阻塞与下一步**：外置 SSD `/Volumes/12873` 当前未连接，导致 `/Volumes/12873/UniXNU-build.sparsebundle`（`/Volumes/UniXNUBuild`）无法挂载执行 `./unixnu build kernel --os macos-27`。外置盘插回后立刻构建打包 `cd88ce`（safe / B1 / full 三档 RAM 镜像）+ 重编 `unixnu-focus-pen` 二进制，征得同意后上机逐项 A/B 实测亮屏功耗。
+
 ### 0-cd88cd. Build 2（`cd88cd`→`cd88cd5`）全栈实机通关——息屏 `1.748 W` / 真休眠 `1.137 W`（`-54.7%`）+ 新 UEFI 再增 `+149.11 MiB`（`10.46 GiB`）+ SM8550 Stage-1 WB-IS 真相干 UFS `coh=1/1`（读 `318.5 MB/s` `+93.5%` / 写 `765.6 MB/s` `+86.4%`）+ PR #182 `17.67 ms` 低延迟音频（2026-12-11）
 
 - **上游与外部仓查重范围与结论（全部 `git fetch --all` + `gh search prs` 核对）**：
