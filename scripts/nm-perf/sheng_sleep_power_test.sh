@@ -49,7 +49,7 @@ capture_snapshot() {
       echo "== CHARGER"
       sysctl -n kern.unixnu_charger_diag
       echo "== DISP_DIAG"
-      sysctl -n kern.unixnu_disp_diag | grep -E "^\[(disp clock|sleep|cpu wake|cpu psci|gpu ifpc|thermal|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1)\]" || true
+      sysctl -n kern.unixnu_disp_diag | grep -E "^\[(disp clock|sleep|cpu wake|cpu psci|gpu ifpc|thermal|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1|disp pm)\]" || true
       echo "== PMSET_STATS"
       pmset -g stats 2>/dev/null || true
       echo "== PMSET_CUSTOM"
