@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88ce. 亮屏全栈节能优化 T1（Wave B1）+ T2（外设总线）+ T3（硬件 DPU VBlank IRQ + NT36532E AVR 120↔60 Hz DFPS）代码与全量主机单测完成，待接回 `/Volumes/12873` 外置盘构建镜像（Not run on hardware，2026-12-11）
+### 0-cd88ce. 亮屏全栈节能优化 T1（Wave B1）+ T2（外设总线）+ T3（硬件 DPU VBlank IRQ + NT36532E AVR 120↔60 Hz DFPS）代码、单测与 `cd88ce` 三档镜像构建离线审计全绿，待用户同意后上机验证（Not run on hardware，2026-12-11）
 
 - **上游查重**：`git fetch --all` + `gh search prs` 查过 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*`（VBlank IRQ / AVR DFPS / UFS Auto-Hibern8 / WCN7850 ASPM L1 / 亮屏混合 PSCI / focus-pen 忙等修复），没有现成实现；所有硬件寄存器严格对照固定基线 `ianchb/sm8550-mainline @ 42f3b40c`（`sm8550.dtsi`、`dpu_9_0_sm8550.h`、`dpu_hwio.h`、`dpu_hw_intf.c`、`mdss.xml`、`dsi.xml`、`panel-novatek-nt36532e.c`、`include/ufs/ufshci.h`、`ath12k/pci.c`）与 Qualcomm `sde_hw_intf.c` / `sde_encoder_phys_vid.c` / `dsi_ctrl_hw_cmn.c` 核验。
 - **已落地提交（全部零 AI 署名、未触碰 9 份策略文件、每项独立 boot-arg + root-only RW sysctl）**：
@@ -29,7 +29,12 @@
      - `UniXNU-sheng @ bfddb1e1e3`：`ShengDisplayStandby.{h,cpp}` 接入 MDSS `GIC_SPI 83`（INTID `115`）→ `MDP INTR_EN/STATUS/CLEAR` `BIT(27)`（`dpu-vblank=0|1`，带风暴保护与 Stage 1C/1D 时钟门控前后严格挂起/恢复），以及 `NT36532E` 硬件 AVR `120.6 ↔ 60.3 Hz`（`DSI0/1 VID_CFG0 BIT(29)` + `INTF_1/2 AVR_VTOTAL=2×1,652,896=3,305,792` 连续模式，零 PLL/PHY 重训、`disp-dfps=0|1|2`、`kern.unixnu_disp_dfps`、`[disp dfps]`/`[disp vblank]` 遥测）；`BootDiagExport.c` 暴露全部 5 个 root-only RW sysctl。
 - **全量主机 ASan/UBSan 单测（8/8 全部 PASS）**：
   - `armcpu_psci_idle_host`（97 checks PASS）、`ShengUfs` 4/4（含 UFS AHIT）、`check-cpufreq-snapshot-host.py`（全部 24 场景含 `bright-save-policy` PASS）、`gpu_dcvs_policy_host`（含 `testBrightSaveDesktopFloor` PASS）、`power_bus_host`（22 checks PASS）、`check-display-standby-host.py`（C/C++ 各 210 checks PASS）、`GopFramebuffer` 3/3、`check-focus-pen-host.py` + `focus-pen.c` `-Werror` 零警告编过。
-- **当前阻塞与下一步**：外置 SSD `/Volumes/12873` 当前未连接，导致 `/Volumes/12873/UniXNU-build.sparsebundle`（`/Volumes/UniXNUBuild`）无法挂载执行 `./unixnu build kernel --os macos-27`。外置盘插回后立刻构建打包 `cd88ce`（safe / B1 / full 三档 RAM 镜像）+ 重编 `unixnu-focus-pen` 二进制，征得同意后上机逐项 A/B 实测亮屏功耗。
+- **内核与镜像离线构建与审计（全部 PASS）**：
+  - `kernel.macho` SHA-256 **`b2200328fb8338b998ea094cfd1d046204bd22211f2460068daf97b73bc43624`**：`check-kernel-archive-flags.py` PASS；`__TEXT` **`1,930,151 B`（余量 `+15,449 B`）**；仅含本机 Data 种子 UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830`；`NativeMetal @ 7c88cac` CDHash `41a0e34b...` 在 trustcache 内（`True`）。
+  - **安全兜底（`awdl-on.args`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-safe-12g.img`（`210,915,328 B`，SHA-256 `5c92381bc7360d1a...`）
+  - **分阶段 B1（10.46 GiB UEFI + T1 Wave B1 + Stage 1D + 可热切 T2/T3）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-b1-reclaim-12g.img`（`210,919,424 B`，SHA-256 `6c84e21c453052b7...`，`disp-standby=3 armcpu-psci-idle=5 cpufreq-bright-save=1`）
+  - **全量 T1+T2+T3（10.46 GiB UEFI）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88ce-full-reclaim-12g.img`（`210,919,424 B`，SHA-256 `c6d1da95b094875b...`，`disp-standby=3 armcpu-psci-idle=5 native-ufs-ah8=15 wifi-aspm=1 fp-idle-power=1 dpu-vblank=1 disp-dfps=1`，且 `cpufreq-bright-save=1` 默认开启）
+- **下一步**：等待用户确认切入 fastboot 并同意 RAM-boot `cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`，上机逐项 A/B 实测亮屏功耗与稳定性。
 
 ### 0-cd88cd. Build 2（`cd88cd`→`cd88cd5`）全栈实机通关——息屏 `1.748 W` / 真休眠 `1.137 W`（`-54.7%`）+ 新 UEFI 再增 `+149.11 MiB`（`10.46 GiB`）+ SM8550 Stage-1 WB-IS 真相干 UFS `coh=1/1`（读 `318.5 MB/s` `+93.5%` / 写 `765.6 MB/s` `+86.4%`）+ PR #182 `17.67 ms` 低延迟音频（2026-12-11）
 
