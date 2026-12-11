@@ -34,8 +34,8 @@ shift
 
 t() {
   timeout ${TO:-15} ssh -i "$SSHDIR/tablet_ed25519" -o IdentitiesOnly=yes \
-    -o UserKnownHostsFile="$SSHDIR/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
-    -o BatchMode=yes "$(<"$SSHDIR/tablet-account")@$(<"$SSHDIR/tablet-address")" "$@"
+    -o UserKnownHostsFile="$SSHDIR/known_hosts" -o HostKeyAlias="$(<"$SSHDIR/tablet-address")" -o StrictHostKeyChecking=yes -o ConnectTimeout=5 \
+    -o BatchMode=yes "$(<"$SSHDIR/tablet-account")@${TABLET_ADDR:-$(<"$SSHDIR/tablet-address")}" "$@"
 }
 
 capture_snapshot() {
