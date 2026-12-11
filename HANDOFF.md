@@ -44,7 +44,7 @@
     1. `ArmCpu` `sleepBootWait` 接入 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，实现休眠期 CX/MX/AOSS 真塌缩（预计再降 `~0.4–0.5 W`）；
     2. `WifiProbe` / `Ath12kWifi` 接入休眠期 WCN7850 MHI M3 / PCIe L2（预计再降 `~0.15–0.20 W`）；
     3. 评估休眠期 `MDSS_GDSC` 断电 + 醒后冷重初始化（预计再降 `~0.15 W`，高风险单独验证）。
-  - [ ] **TODO-4（按需）**：在满血稳定版上复跑 Cyberpunk 2077 核验零回归（含 `+149 MiB` RAM + `318.5 MB/s` 相干 UFS），以及将通用上游改进拆分提 PR 并同步 `UniXNU/LLM-Docs`。
+  - [x] **TODO-4（已于 2026-12-11 完成首批稳定特性大合并 PR 上游提交 + `LLM-Docs` 同步）**：已将全部已实机验证稳定的通用改进按仓库合并提交至 `UniXNU/*` 主线（均已全量主机 ASan/UBSan 单测 + `porting-record` CI 绿灯，不含未上机的 `cd88ce` 与本机 12 GiB 专有项）：`UniXNU/NativeMetal#73`（stacked on `#71`）、`UniXNU/GopFramebuffer#15`、`UniXNU/UniXNU-sheng#183`、`UniXNU/ArmCpu#9`、`UniXNU/ShengUfs#16`、`UniXNU/RamBlock#6`、`UniXNU/UniXNU#366` 及配套双语进度 `UniXNU/LLM-Docs#10`。后续按需复跑 `cd88cd5-disp3-reclaim-12g` Cyberpunk 2077 零回归核验。
 
 ### 0-cd88cd. Build 2（`cd88cd`→`cd88cd5`）全栈实机通关——息屏 `1.748 W` / 真休眠 `1.137 W`（`-54.7%`）+ 新 UEFI 再增 `+149.11 MiB`（`10.46 GiB`）+ SM8550 Stage-1 WB-IS 真相干 UFS `coh=1/1`（读 `318.5 MB/s` `+93.5%` / 写 `765.6 MB/s` `+86.4%`）+ PR #182 `17.67 ms` 低延迟音频（2026-12-11）
 
