@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-12
+更新时间：2026-12-13
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,77 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：代码与主机测试完成，镜像未构建（Not run on hardware，2026-12-13）
+
+计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
+
+- **查重**：`git fetch --all` 后 `git log --remotes --not HEAD -S`（`rpmh_write_sleep`、`0x4100c344`、`PDC`、`MHI_STATE_M3`、`PME_Turn_Off`、`MaxNumLayers`、`LCD_BIAS`），`gh search prs` 查 `UniXNU`、`CrossDarwin`、`rponeawa`（rpmh sleep、PDC wake、system suspend、MHI M3、ath12k suspend、PCIe L2、GDSC、panel bias、DPU layer、MaxNumLayers）。查过，没有。2 层合成参考 caihong `package/PadDpuScanout.inc`（BSD-2-Clause-Patent），寄存器值对照 `ianchb/sm8550-mainline @ 42f3b40c`。
+- **全部默认关**，打开方式都是 root 可写的运行时 sysctl，没有新启动参数。
+- **工作区里的位置**：四个功能各有自己的 worktree 和分支，都基于各仓库本地 `main`，未推送。`/*-feat-*/` 已加入工作区 `.gitignore`。
+- **A. TODO-3.1 第二阶段：RPMh 休眠/唤醒集 + PDC 唤醒**
+  - worktree `UniXNU-sheng-feat-sleep-system`，分支 `feat/sleep-system-rpmh-pdc`：`9277577`、`9b75e80`、`2f1dea8`。
+  - `kern.unixnu_sleep_system` 各位的含义：
+    - 1：把 apps 投票写进 RSC DRV2 的休眠集（TCS 3–4）和唤醒集（TCS 5–6）。休眠集把 CpuFreqProbe 的 SH0/MC0/ACV（它投过票之后）、VideoProbe 的 MMCX/MXC/MM1 降到 0；唤醒集放回睡前的值；醒后两个集都清空。
+    - 2：开盖经 PDC 唤醒。GPIO 171 → PDC pin 120 → SPI 635，高电平有效（开盖为高）。只在合盖入睡、而且 WakeOnClamshell 开着时才配置。SPI 635 在运行时用 `armcpu_spi_attach` 挂上，所以 ArmCpu 睡眠时会保留它，ArmCpu 那边不用改。
+    - 4：休眠集再加 `xo.lvl=0`，唤醒值 3（QcomDwc3 的投票）。
+  - 诊断行 `[sleep sys]`。新文件 `ShengSleepSystem.{h,cpp}`；`QcomRpmh.c` 新增 `qcom_rpmh_set_request`、`qcom_rpmh_invalidate`。
+  - 这些投票只在系统级 PSCI（`kern.unixnu_sleep_psci=0x4100c344`）断电时才由 RSC 执行；只用 WFI 或簇级 `0x41000044` 时写进去没有影响。
+  - SM8550 的 RSC 没有 CONTROL TCS，所以没写"下次唤醒时间"：系统级断电后，"定时唤醒"不保证会触发。
+- **B. TODO-3.2 完整版：MHI M3 + PCIe L2**
+  - UniXNU-sheng worktree `UniXNU-sheng-feat-wifi-sleep-l2`，分支 `feat/wifi-sleep-m3-l2`：`d4afe32`、`d3a71c5`、`ad391f6`（子模块指针）。
+  - Ath12kWifi worktree `Ath12kWifi-feat-mhi-m3`，分支 `feat/mhi-m3-suspend`：`70c9b34`。
+  - `kern.unixnu_wifi_sleep_off` 扩到 0–3：
+    - 2：关射频，然后在无线工作线程上做 WoW 握手（`ath12k_wmi_wow_enable` 等到 HTC suspend 完成），再 `ath12k_hif_suspend` 进 M3；醒来先回 M0，再发 WoW 唤醒，不重载固件。
+    - 3：在 2 之后先让工作线程停在循环开头，保存端点配置空间，进 D3hot，发 PME_Turn_Off（ELBI `SYS_CTRL` bit 4），最多等 10 ms 进 L2，关 LTSSM，拉低 PERST#。醒来 PERST# 至少低 100 ms，然后开 LTSSM、等链路起来、按 `pci_restore_state` 的顺序写回配置空间，再切 D0。链路回不来时工作线程一直停着，避免碰已断开的链路。
+  - 诊断行 `[wifi sleep link]`。
+  - shim 里的等待函数会处理工作队列，所以 M3 请求只能排队，由工作线程在 `nw_wifi_step` 开头执行。
+  - 风险：WCN7850 在 PERST# 之后 MHI 上下文是否还在，要上机看。cnss2 是这样做的，但主线 ath12k 挂起时是整机断电。
+- **C. TODO-3.3：休眠时切面板偏压**（用户 2026-12-13 同意）
+  - worktree `UniXNU-sheng-feat-panel-bias-sleep`，分支 `feat/panel-bias-sleep`：`8c53cac`、`62074da`、`4c105f3`。
+  - `kern.unixnu_panel_bias_sleep`：1 只在平台休眠时关，2 每次熄屏都关。
+  - 关：SLPIN、停时序引擎之后，按 Linux `nt36532e_unprepare` 的顺序：复位拉低 → AVEE（GPIO 31）→ AVDD（GPIO 30）。这两个是设备树里的固定稳压器使能。KTZ8866 的寄存器一律不碰。
+  - 开：唤醒在 SLPOUT 之前做冷启动：先上电、做 `nt36532e_reset` 的复位脉冲，再经 CMD DMA 发 88 条初始化命令、DSC PPS 和 3 条帧率命令。CMD DMA 现在支持长包。
+  - PPS 移植自 `drm_dsc_helper.c`（MIT，保留了 Intel 的声明，单独放在 `ShengDscPps.h`），结果与独立算出的值逐项一致。
+  - 只有 `ShengPanelPower.cpp` 会动 GPIO 30/31/133；`ShengDisplayStandby.cpp`、`AppleARMBacklight.cpp` 仍受原来的 `LCD_BIAS` / `0x09` / `TLMM_BASE` 禁令约束，原检查照常通过。
+  - 诊断行 `[panel power]`。触控固件靠 TouchProbe 已有的唤醒后 TDDI 重载恢复。MDSS GDSC 断电这一轮没做。
+  - 风险：PPS 的 `pic_width` 按 msm `dsi_timing_setup` 取整屏 3048。如果唤醒后花屏，先查这一项。
+- **D. 2 层 DPU 合成**
+  - GopFramebuffer worktree `GopFramebuffer-feat-dpu-two-layer`，分支 `feat/dpu-two-layer`：`ef3b14c`、`5e1e745`。
+  - UniXNU-sheng worktree `UniXNU-sheng-feat-dpu-two-layer`：`0a3dace`（sysctl）。
+  - UniXNU worktree `UniXNU-feat-dpu-two-layer`：`94df2e2a`（子模块指针）。
+  - `kern.unixnu_dpu_layers`：
+    - 1：和以前一样。
+    - 2：发布 `MaxNumLayers=2`，只统计 WindowServer 送来的第二层（尺寸、位置、格式）；这些交换照旧拒绝，由 WindowServer 自己合成。**这就是计划里的前提验证**，`[dpu layers]` 里 `two_layer_swaps` 一直为 0，就到此为止。
+    - 3：把不缩放的 8-bit BGRA 第二层放到 DMA0/DMA1 上，比 VIG0/VIG1 高一级，按预乘 alpha 叠加，和底层共用一次 CTL flush。用到哪个混合器、在哪一级，都是运行时从 CTL0 读出来的；DMA 管线的取数、QoS、CDP 设置抄 VIG0 的。只给第二层改了的那一帧保留它；模式 3 下不排队（ShengUfs 只有 4 个 DPU 槽位）。
+  - WindowServer 只在启动时读 `MaxNumLayers`，所以改完 sysctl 要注销再登录。
+- **主机测试**（最后一次改动后跑过）：
+  - A：`check-sleep-system-host.py`（210 项）、`check-sheng-sleep-host.py`、`check-adsp-host.py`、`check-cpufreq-snapshot-host.py`、`check-display-standby-host.py`，全部 PASS。
+  - B：`check-wifi-sleep-link-host.py`（43 项）PASS。另外把 worktree 的 `drivers/Ath12kWifi` 临时指向"主检出模块 + 新 `include`/`src`"后，association、awdl、link、control、rx 都 PASS。`check-wifi-dma.py` 缺 ShengUfs 子模块跑不了；`check-wifi-event.py`、`check-wifi-firmware.py` 在主检出上也失败，是原有问题。
+  - C：`check-panel-power-host.py`（C、C++ 各 209 项）、`check-display-standby-host.py`（520 项），PASS。
+  - D：`Test/check-dpu-layers.py`（71 项）、`check-scaled-swap.py`（测试桩已补新成员）、`check-color-matrix.py`、`check-console-handoff.py`，全部 PASS。`check-fence-wait.py` 在未改的检出上同样失败，是原有问题。
+- **编译检查**：新脚本 `scripts/check-board-compile.py`，用 XNU 构建记录的编译参数，加 `-Wall -Wextra -Werror -fsyntax-only`，前提是挂上外置盘的构建树。
+  - A、B、C、D 改过的板级文件都 OK。
+  - `nw_wifi.c` 用 Ath12kWifi 自己的参数编译 OK。
+  - `NativeLegacyDisplay.cpp` 用构建记录的 `compile-command.json` 编译 OK。
+- **`__DATA` 余量**（`check-board-compile.py --data`，按目标文件各节相对 main 的增量估算，未计对齐）：
+  - 各功能的增量：
+    - A 约 +128 B：`BootDiagExport` 的 sysctl OID +96、`ShengSleepSystem` +36；
+    - B 约 +0；
+    - C 约 +108；
+    - D 约 +96：sysctl OID；GopFramebuffer 的新状态在实例里。
+  - 内核目前只剩 248 B：每个功能单独编都放得下；A+B+C 约 236 B，很紧；四个一起约 332 B，预链接会失败。
+  - 合到一张镜像之前，先用 `kernel-segment-slack.py` 实测；超了就把几个新开关并成一个 sysctl（每个 OID 约 96 B）。
+- **还没做**：
+  - 内核与镜像构建；
+  - 上机；
+  - MDSS GDSC 断电（这一轮不做）；
+  - 系统级断电下的 PDC 定时唤醒。
+- **上机顺序建议**（每一步都要用户当次同意）：
+  1. **A**：先在 WFI 模式试 `kern.unixnu_sleep_system=2`，看 `[sleep sys] lid_wakes` 是否随开盖增长。再加 1，配合 `kern.unixnu_sleep_psci=0x41000044`。最后才试 `0x4100c344`。唤不醒时只能长按电源键。
+  2. **B**：先用 1 测出关射频能省多少（原来的门槛是 30 mW），再依次试 2、3。看 `[wifi sleep link] back/lost`。
+  3. **C**：先在亮屏状态下试 2，熄屏再亮屏，看画面和触控能不能恢复。出问题时 `sysctl -w kern.unixnu_panel_bias_sleep=0`，再熄屏、亮屏。
+  4. **D**：先设 2，注销再登录，看 `[dpu layers] two_layer_swaps`。只有大于 0 才试 3。
 
 ### 0-cd88cf. Wave C：息屏/亮屏能耗再优化、深睡第一阶段、游戏（ACD 通知 AOSS、4 MiB 传输上限）——代码与主机测试完成，镜像待构建（Not run on hardware，2026-12-12）
 
@@ -219,7 +290,7 @@
 - **待办 TODO（按优先级推进）**：
   - [ ] **TODO-1（部分完成，见 §0-cd88cf）**：T2 的 UFS AH8、Wi-Fi ASPM，以及 T3 的 VBlank，已在 `cd88ce5-psci4-t2t3` 上机证明；DFPS、指纹按需供电和 mode 5 还没上机。原计划：上机 RAM-boot **`cd88ce`**（`cd88ce-b1-reclaim-12g` 或 `cd88ce-full-reclaim-12g`），逐项验证 T1（Wave B1 + 混合 PSCI `mode=5` + `focus-pen` 降回 `0%` CPU）、T2（UFS AH8 + Wi-Fi ASPM L1 + 指纹按需供电）、T3（硬件 DPU VBlank IRQ + `NT36532E` AVR `120↔60 Hz` DFPS），并实测亮屏静态、息屏及 `platform-sleep` 功耗。
   - [x] **TODO-2（工具已完成：`scripts/tablet-power-policy.sh`，等用户 `--apply`）（Track 2B/2C 自动休眠策略，零代码降 `1.96 W → ≤ 1.14 W`）**：确认 `cd88ce` 休眠唤醒稳定后，配置电池自动休眠（如 `sudo pmset -b sleep 5 powernap 0 tcpkeepalive 0`）并验证长时无人值守自动进 `platform-sleep` 与干净唤醒。
-  - [ ] **TODO-3（深睡下探 `< 0.35 W` 过夜待机阶段）**：
+  - [ ] **TODO-3（深睡下探 `< 0.35 W` 过夜待机阶段；2026-12-13：3.1 第二阶段、3.2 完整版、3.3 的代码已在各自 worktree 完成，待构建、上机，见 §0-cd88cg）**：
     1. （第一阶段的代码已完成，见 §0-cd88cf C3，待上机；系统级 `0x4100c344` 加 RPMh 休眠集和 PDC 是下一阶段）`ArmCpu` `sleepBootWait` 接入 SM8550 Cluster/System `PSCI 0x41000044` + RPMh Sleep Set，实现休眠期 CX/MX/AOSS 真塌缩（预计再降 `~0.4–0.5 W`）；
     2. `WifiProbe` / `Ath12kWifi` 接入休眠期 WCN7850 MHI M3 / PCIe L2（预计再降 `~0.15–0.20 W`）；
     3. 评估休眠期 `MDSS_GDSC` 断电 + 醒后冷重初始化（预计再降 `~0.15 W`，高风险单独验证）。

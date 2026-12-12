@@ -2,6 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**状态（2026-12-13）**：任务 1–9 完成，主机测试与编译检查通过，Not run on hardware。提交与测试结果见 HANDOFF §0-cd88cg。偏离计划的地方：
+- A 不改 ArmCpu，lid 的 PDC 线改用 `armcpu_spi_attach` 挂在运行时；
+- C 切的是 AVDD/AVEE 的使能 GPIO（Linux 的做法），KTZ8866 寄存器不动；
+- D 用 DMA 管线承载第二层，不用 VIG2/VIG3，开关是 `kern.unixnu_dpu_layers` 的 1、2、3 三档。
+
 **Goal:** 把 Wave C 计划第 5 节只有设计的 4 项功能落地成代码：全部默认关闭，用 root 可写的 sysctl 或启动参数打开，带主机测试。
 
 **Architecture:** 每项功能在自己的 worktree 和 `feat/…` 分支里做，基于各仓库本地 `main`（依赖还没进上游的 Wave C 提交）。纯逻辑放进无内核依赖的 C 头文件，用 `scripts/check-*-host.py` 在主机上以 ASan/UBSan 测试；驱动只负责读写寄存器，再调用这些纯函数。
@@ -47,11 +52,11 @@
 - `unsigned qcom_rpmh_invalidate(const QcomRscLayout *l, unsigned tcs, QcomRpmhWrite *writes, unsigned capacity)`。
 - `ShengSleepSystem.h`：`typedef struct {uint32_t address, active, sleep; uint8_t vcd, bcm;} ShengRpmhVote;`；`unsigned sheng_sleep_bcm_commit(ShengRpmhVote *votes, unsigned count)`（给每个 VCD 的最后一条 BCM 置 commit）；`unsigned sheng_sleep_rpmh_plan(const QcomRscLayout *l, const ShengRpmhVote *votes, unsigned count, QcomRpmhWrite *writes, unsigned capacity)`（休眠集分到 TCS 3、4，唤醒集分到 TCS 5、6，每个 TCS 最多 4 条，超过 8 条返回 0）。
 
-- [ ] 写失败测试：`set_request_sleep`（msgid 0x10008、无 CONTROL 写）、`set_request_wake`（msgid 0x10108）、`invalidate_clears_enable`、`bcm_commit_last_of_vcd`、`sleep_wake_pairs_match`、`plan_splits_tcs`（5 条→TCS 3 四条、TCS 4 一条）、`plan_rejects_over_8`。
-- [ ] 跑 `python3 scripts/check-sleep-system-host.py`，确认失败。
-- [ ] 实现上述函数。
-- [ ] 测试通过；`check-adsp-host.py`、`check-cpufreq-snapshot-host.py` 仍通过（共用 QcomRpmh.c）。
-- [ ] 提交 `feat(sleep): add RPMh sleep and wake set requests`。
+- [x] 写失败测试：`set_request_sleep`（msgid 0x10008、无 CONTROL 写）、`set_request_wake`（msgid 0x10108）、`invalidate_clears_enable`、`bcm_commit_last_of_vcd`、`sleep_wake_pairs_match`、`plan_splits_tcs`（5 条→TCS 3 四条、TCS 4 一条）、`plan_rejects_over_8`。
+- [x] 跑 `python3 scripts/check-sleep-system-host.py`，确认失败。
+- [x] 实现上述函数。
+- [x] 测试通过；`check-adsp-host.py`、`check-cpufreq-snapshot-host.py` 仍通过（共用 QcomRpmh.c）。
+- [x] 提交 `feat(sleep): add RPMh sleep and wake set requests`。
 
 ### Task 2：PDC 唤醒引脚的纯逻辑
 
@@ -61,8 +66,8 @@
 - `#define SHENG_PDC_LID_PIN 120u`、`SHENG_PDC_LID_SPI 635u`、`SHENG_PDC_POWER_PIN 1u`。
 - `int sheng_pdc_v32(uint32_t version)`；`uint32_t sheng_pdc_cfg_word(uint32_t cfg, uint32_t type, int enable, int v32)`；`uint32_t sheng_pdc_bank_word(uint32_t bank, uint32_t pin, int enable)`；`int sheng_pdc_lid_arm(int closed_when_sleep_began)`。
 
-- [ ] 写失败测试：`pdc_version_split`（0x30200 是 v3.2，0x30100 不是）、`pdc_cfg_keeps_upper_bits`、`pdc_bank_bit`（pin 120 → bank 3 bit 24）、`pdc_lid_only_when_closed`、`pdc_spi_mapping`（pin 120 → 635，pin 1 → 481）。
-- [ ] 实现；测试通过；提交 `feat(sleep): describe PDC wake pins for system-level sleep`。
+- [x] 写失败测试：`pdc_version_split`（0x30200 是 v3.2，0x30100 不是）、`pdc_cfg_keeps_upper_bits`、`pdc_bank_bit`（pin 120 → bank 3 bit 24）、`pdc_lid_only_when_closed`、`pdc_spi_mapping`（pin 120 → 635，pin 1 → 481）。
+- [x] 实现；测试通过；提交 `feat(sleep): describe PDC wake pins for system-level sleep`。
 
 ### Task 3：驱动接线与 sysctl
 
@@ -71,9 +76,9 @@
 - sysctl 位：1 = RPMh 休眠/唤醒集（SH0/MC0/ACV、mmcx/mxc/MM1），2 = PDC 开盖引脚，4 = 休眠集里加 `xo.lvl=0`（唤醒值 3，QcomDwc3 的投票）。默认 0。
 - 计数 `sheng_sleep_system_stats[8]`：[0] 写入休眠集次数，[1] 作废次数，[2] 休眠集条数，[3] PDC 版本，[4] 开盖引脚配置次数，[5] 恢复次数，[6] 最近一次错误，[7] 由 PDC 开盖唤醒的次数。
 
-- [ ] 在 `check-sleep-system-host.py` 加源码检查（sysctl 为 root 读写、prepare/restore 成对、默认 0）并确认失败。
-- [ ] 接线实现；`check-sheng-sleep-host.py`、新测试通过；新 .cpp 编译检查无告警。
-- [ ] 提交 `feat(sleep): vote RPMh sleep/wake sets and arm the lid PDC pin across platform sleep`。
+- [x] 在 `check-sleep-system-host.py` 加源码检查（sysctl 为 root 读写、prepare/restore 成对、默认 0）并确认失败。
+- [x] 接线实现；`check-sheng-sleep-host.py`、新测试通过；新 .cpp 编译检查无告警。
+- [x] 提交 `feat(sleep): vote RPMh sleep/wake sets and arm the lid PDC pin across platform sleep`。
 
 ## 功能 B：TODO-3.2 完整版（worktree `UniXNU-sheng-feat-wifi-sleep-l2` + `Ath12kWifi-feat-mhi-m3`）
 
@@ -87,13 +92,13 @@
 
 **Interfaces（Produces）：** `enum {WifiLinkOn, WifiLinkM3, WifiLinkD3, WifiLinkL2}`；`int sheng_wifi_sleep_target(int level)`；`int sheng_wifi_sleep_after_step(int target, int step, int ok)`（失败时退回的层级）；`unsigned sheng_pcie_cfg_restore_list(uint8_t msi_cap, uint8_t pcie_cap, uint16_t *offsets, unsigned capacity)`（要写回的配置空间偏移：命令、BAR0/1、MSI 控制/地址/数据、DevCtl、LnkCtl、DevCtl2）；`uint32_t sheng_pcie_pmcsr_word(uint32_t pmcsr, int d3)`；`int sheng_pcie_ltssm_l2(uint32_t port_debug0)`。
 
-- [ ] 测试：`target_levels`、`l2_fallback_levels`、`restore_list_contents`、`pmcsr_d3_d0`、`ltssm_l2_idle`；实现；通过；提交 `feat(wifi): describe the MHI M3 and PCIe L2 sleep steps`。
+- [x] 测试：`target_levels`、`l2_fallback_levels`、`restore_list_contents`、`pmcsr_d3_d0`、`ltssm_l2_idle`；实现；通过；提交 `feat(wifi): describe the MHI M3 and PCIe L2 sleep steps`。
 
 ### Task 5：Ath12kWifi M3 接口 + WifiProbe/WifiNet 接线
 
 **Files:** Ath12kWifi：Modify `src/nw_mhi.{c,h}`（`nw_mhi_suspend/resume`）、导出 `int nw_wifi_link_suspend(int enter)`（等射频关闭处理完再 M3）；UniXNU-sheng：Modify `package/WifiNet.cpp`、`package/WifiProbe.cpp`（`sheng_wifi_link_sleep(int enter, int level)`：D3hot/PME_Turn_Off/PERST#/重训练/写回配置）、`package/BootDiagExport.c`（`[wifi sleep]` 增加 m3/l2 计数）；子模块指针。
 
-- [ ] 源码检查测试先失败；实现；`check-wifi-sleep-link-host.py` 与已有 Wi-Fi 主机测试通过；Ath12kWifi 的 `tools/check-mhi.sh` 通过（若依赖齐全）；提交两仓。
+- [x] 源码检查测试先失败；实现；`check-wifi-sleep-link-host.py` 与已有 Wi-Fi 主机测试通过；Ath12kWifi 的 `tools/check-mhi.sh` 通过（若依赖齐全）；提交两仓。
 
 ## 功能 C：TODO-3.3 休眠时切面板偏压（worktree `UniXNU-sheng-feat-panel-bias-sleep`）
 
@@ -105,13 +110,13 @@
 
 **Interfaces（Produces）：** `sheng_dsi_pack_long(uint8_t vc, uint8_t dt, const uint8_t *payload, uint16_t len, int last, uint8_t *out, size_t cap)`（MSM DMA 格式，4 字节对齐，填 0xff）；`int sheng_nt36532e_pps(uint8_t out[128])`（按 drm_dsc 算法算出的 PPS）；`unsigned sheng_nt36532e_init_cmds(ShengPanelCmd *cmds, unsigned cap)`；`unsigned sheng_panel_power_plan(int on, ShengPanelStep *steps, unsigned cap)`。
 
-- [ ] 测试：`long_packet_layout`、`pps_fields`（版本 0x11、宽高、切片、bpp 128、rc_model_size 8192、initial_xmit_delay 512 等）、`init_sequence_matches_linux`、`panel_power_order`；实现；通过；提交。
+- [x] 测试：`long_packet_layout`、`pps_fields`（版本 0x11、宽高、切片、bpp 128、rc_model_size 8192、initial_xmit_delay 512 等）、`init_sequence_matches_linux`、`panel_power_order`；实现；通过；提交。
 
 ### Task 7：驱动接线
 
 **Files:** Create `package/ShengPanelPower.cpp`（GPIO 30/31/133；对外 `sheng_panel_power_sleep()` / `sheng_panel_power_wake()`）；Modify `package/ShengDisplayStandby.cpp`（休眠 SLPIN 后、唤醒 SLPOUT 前调用；新增长包发送 `sendDualDsiPacket`）、`package/BootDiagExport.c`（`kern.unixnu_panel_bias_sleep`，默认 0；`[panel power]` 行）、`scripts/check-display-standby-host.py`（旧文件的禁止规则不变，新文件单独检查顺序与开关）。
 
-- [ ] 测试先失败；实现；通过；提交。
+- [x] 测试先失败；实现；通过；提交。
 
 ## 功能 D：2 层 DPU 合成（worktree `GopFramebuffer-feat-dpu-two-layer`）
 
@@ -123,14 +128,14 @@
 
 **Interfaces（Produces）：** `struct NativeDpuRect {int32_t x,y,w,h;}`；`int native_dpu_two_layer_plan(const NativeDpuLayer *base, const NativeDpuLayer *top, uint32_t width, uint32_t height, NativeDpuPlan *out)`（每个 LM 的第二路管线源/目标矩形、是否启用；需要缩放或格式不支持时返回负数让调用方退回单层）；`unsigned native_dpu_plan_writes(const NativeDpuPlan *p, NativeDpuWrite *w, unsigned cap)`（SSPP VIG2/VIG3 寄存器、LM 第 1 级混合、CTL 层配置与 flush 位）。
 
-- [ ] 测试：`full_screen_top_rejected_when_scaled`、`split_across_mixers`、`only_left_mixer`、`flush_mask_bits`；实现；通过；提交。
+- [x] 测试：`full_screen_top_rejected_when_scaled`、`split_across_mixers`、`only_left_mixer`、`flush_mask_bits`；实现；通过；提交。
 
 ### Task 9：`gop-max-layers` 与送显接线
 
 **Files:** Modify `NativeLegacyDisplay.cpp`（`gop-max-layers=2` 时发布 `MaxNumLayers=2`，记录收到的第二层；能硬件合成时按规划写寄存器，否则走原单层路径并计数）。
 
-- [ ] 主机测试与编译检查；提交。
+- [x] 主机测试与编译检查；提交。
 
 ## 收尾
 
-- [ ] 各 worktree 跑全部相关主机测试，结果写进 `HANDOFF.md` 新的一节（主机测试 / 编译检查 / 未上机 分开写），提交工作区。
+- [x] 各 worktree 跑全部相关主机测试，结果写进 `HANDOFF.md` 新的一节（主机测试 / 编译检查 / 未上机 分开写），提交工作区。
