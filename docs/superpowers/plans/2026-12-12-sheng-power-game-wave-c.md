@@ -79,3 +79,62 @@
 - 每项先写主机测试（红），再实现（绿）；提交说明不写 AI 署名，按仓库逐项提交。
 - 镜像在外置构建盘接回后构建（`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`）。
 - 上机前取得用户当次同意。没上机的写 "Not run on hardware"。
+
+## 4. 第二轮实现（2026-12-12 下午）
+
+- **C3 补充**：
+  - 深睡上下文改成只在配置时从堆上分配（`ArmCpu f245418`）。原因是 `__DATA` 原本只剩 320 B，静态数组把预链接撑爆了。
+  - 新增运行时开关 `kern.unixnu_sleep_psci`（`ArmCpu 404cf28`、`UniXNU-sheng 049f51a`），因为参数行已经用了 985/1000 字节。
+- **TODO-3.2 第一步**（`UniXNU-sheng dc47b06`）：`kern.unixnu_wifi_sleep_off=1`。
+  - 休眠时像 Wi-Fi 开关那样关射频：显式断链，再 `nw_wifi_power(0)`。醒来如果原来是开的就重新打开。
+  - 不改 airportd 看到的电源状态，醒后它会自己重连。
+  - 计数在 `[wifi sleep]`。
+- **C5 第二步**（caihong `DirectUfsData` 的流水读）：
+  - ShengUfs `85c782b`：新增 `hostReadRuns`，一个调用方最多 4 条 READ(10) 同时在途。
+    - 第一段像原来一样等槽位，后面的段只取当时空闲的槽位，所以不会和别的线程互等。
+    - 失败的段交给 `hostRead4k` 单独重读，用它的重试逻辑。
+    - 对外接口是 `native_ufs_store_readv`。
+  - RamBlock `91c01ff`：已改写段填满一个暂存缓冲且后面还有已改写页时，非阻塞地多借最多 3 个暂存缓冲，一次 `readv`，再按顺序拷回。
+  - 运行时总开关 `kern.unixnu_ufs_readv`（ShengUfs `a1113eb`、`UniXNU-sheng 00e8eac`）。
+  - 主机测试：
+    - ShengUfs 主机模型覆盖了：三段分别用三个不同槽位、只剩一个槽位、BUSY 后重试、超大段回退、坏参数、隔离；
+    - RamBlock 和平坦模型对拍 3000 次随机操作，含 `readv` 失败和中途短拷贝。
+
+## 5. 需要上机迭代才能做的部分（只有设计，带测量门槛）
+
+### 5.1 TODO-3.1 第二阶段：系统级 `0x4100c344` + RPMh 休眠/唤醒集 + PDC
+- **门槛**：第一阶段 `kern.unixnu_sleep_psci=0x41000044` 实测要满足 `[sleep psci] pd>0 err=0`、唤醒正常，并且比 0.73 W 有下降。
+- **RPMh 投票**：apps DRV2 在 `0x17a20000`，TCS 0–2 已用于活跃投票，3–4 是休眠集，5–6 是唤醒集。`QcomRpmh.c` 新增 `qcom_rpmh_write_sleep_wake()`：
+  - 休眠集：`xo.lvl=0`（QcomDwc3 的活跃投票）、`mmcx`/`mxc`=0（VideoProbe）、`SH0`/`MC0`/`ACV`=0；
+  - 唤醒集：恢复当前的活跃值。
+  - 写入时机：`sleepBootWait` 发 `CPU_SUSPEND` 之前，由主核写；醒后清掉。
+- **PDC 唤醒**：PDC 在 `0xb220000`。
+  - 开盖：TLMM GPIO 171，对应的 PDC pin 按 pinctrl-sm8550 的 wakeirq 表取；
+  - 电源键：SPMI 仲裁器 = PDC pin 1，即 GIC SPI 481（`qcom,pdc-ranges <0 480 94>`）。
+  - 要做的：打开这两个 pin 的 `IRQ_ENABLE` 并设好触发类型；TLMM 那一侧打开 wakeup 位。
+- **失败预案**：唤不醒只能长按电源键，所以每次只开一个 pin 验证。
+
+### 5.2 TODO-3.2 完整版：WCN7850 MHI M3 + PCIe L2
+- **门槛**：先用 `kern.unixnu_wifi_sleep_off` 在休眠里做开/关 A/B，射频关掉后的节省低于 30 mW 就不做。
+- **为什么不能直接用主线 ath12k**：主线 `ath12k_core_suspend_late` 走 `hif_power_down`，醒来要重载固件。但本机的固件是 WifiProbe 第 5 阶段自己经 BHI/BHIe 加载的，主线上电路径接不上。
+- **做法**：
+  1. 休眠前把 MHICTRL 设为 M3，等 MHISTATUS 和设备事件回报 M3；
+  2. 根端口发 `PME_Turn_Off`，等链路进 L23 Ready；
+  3. 醒来先恢复链路，再从 M3 切回 M0，不重载固件。
+- **前提**：要先在 `MhiBoot.h` 补上 M3 状态定义，以及 ath12k 那边 `mhi_pm_suspend/resume` 的对应部分。
+
+### 5.3 TODO-3.3：休眠时的显示电源域
+- **门槛**：先量出 Stage 1D 休眠里面板和 MDSS 各占多少。
+- **为什么还没做**：切 KTZ8866 的 `AVDD`/`AVEE` 违反了现有主机测试里明确写的约束"源码不碰 `LCD_BIAS`"，要改这个约束必须先得到用户明确同意。
+- **步骤**：
+  1. 在 SLPIN 之后关偏压；
+  2. 醒来先开偏压，按 Linux `panel-novatek-nt36532e.c` 的初始化序列，经 CMD DMA 重发；
+  3. 触控走已有的 TDDI 固件重载。
+- MDSS GDSC 断电需要在醒来时按 UEFI GOP 的配置重新初始化 DPU、DSI PHY PLL 和时序引擎，工作量相当于一个完整的 DPU 驱动，放到最后。
+
+### 5.4 caihong：2 层 DPU 硬件合成（detach）
+- **先验前提**：本机设了 `vmm-present=1`（CADeviceIsVirtualized），caihong 没有。QuartzCore 可能因此拒绝把图层交给显示硬件单独合成。
+  - 验证办法：只把 `MaxNumLayers` 改成 2，看 WindowServer 有没有请求第二层（例如 swap 里的 layer 数）。
+  - 不请求就停，不做后面的硬件编程。
+- **实现**：GopFramebuffer 发布 `MaxNumLayers=2`；第二层用 VIG SSPP 加 QSEED 缩放，两个 LM 各接一路 DSI，并补上混合阶段和 CTL flush 掩码。参考 caihong 的 `PadDpuScanout.inc`。
+- **收益**：caihong 没单独测过；本机按每帧少一次 WindowServer 合成估算，约 +2–5% FPS。
