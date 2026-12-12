@@ -24,7 +24,9 @@ L=out/build-logs/$LABEL-payload-build.log
 if [[ ${REUSE_BASE:-0} != 1 ]]; then
   UNIXNU_BOOT_MENU_THEME=oc-like NATIVE_METAL_DIR=$NM ./unixnu build payload --os macos-27 > $L 2>&1; rc=$?; print "exit=$rc" >> $L
   (( rc == 0 )) || { print -u2 "payload build failed rc=$rc (log $L)"; tail -5 $L; exit 1 }
-  cp -p $O/payload.img $O/payload.$LABEL-base.img && chmod a-w $O/payload.$LABEL-base.img && cp -p $O/payload.json $O/payload.$LABEL-base.json
+  rm -f $O/payload.$LABEL-base.img $O/payload.$LABEL-base.json
+  { cp -p $O/payload.img $O/payload.$LABEL-base.img && chmod a-w $O/payload.$LABEL-base.img &&
+    cp -p $O/payload.json $O/payload.$LABEL-base.json } || { print -u2 "could not save payload.$LABEL-base.img"; exit 1 }
 fi
 R=$S/tree/build/native-metal-plugin-macos27/bundle-receipt.json
 CDH=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['cdhash'])" $R)
