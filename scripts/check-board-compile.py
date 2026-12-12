@@ -6,11 +6,16 @@ for iokit/IOPlatformExpert.cpo and each .c with those of osfmk/startup.o, plus -
 of a feature worktree, so that a change can be checked before an image is built. The files UniXNU-sheng scripts/build-boot-progress.py
 compiles on the BSD side (they read files through the VFS) get bsd/kern_exec.o's flags and -mgeneral-regs-only, as there.
 
-usage: check-board-compile.py [--tree BUILD_TREE] FILE... [-- EXTRA_CLANG_ARGS...]
+With --data each file is compiled to a temporary object instead and the sizes of its __DATA sections are printed (bytes the kernel's
+__DATA segment grows by, before alignment): the board objects are linked into the kernel, whose __DATA has little room left.
+
+usage: check-board-compile.py [--tree BUILD_TREE] [--data] FILE... [-- EXTRA_CLANG_ARGS...]
 """
 import json
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_TREE = Path('/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/tree')
@@ -47,10 +52,26 @@ def command(r, src, tree, extra, bsd=False):
     return cmd + ['-fsyntax-only', *EXTRA_WARNINGS, '-I', str(tree / '.cache/xnu-work/osfmk'), *extra]
 
 
+def data_sizes(obj):
+    """The __DATA sections of an object (otool -l): {section: bytes}."""
+    out = subprocess.run(['otool', '-l', str(obj)], capture_output=True, text=True, check=True).stdout
+    sizes = {}
+    for block in out.split('Section')[1:]:
+        sect = re.search(r'sectname (\S+)', block)
+        seg = re.search(r'segname (\S+)', block)
+        size = re.search(r'\bsize (0x[0-9a-f]+)', block)
+        if sect and seg and size and seg.group(1) == '__DATA':
+            sizes[sect.group(1)] = int(size.group(1), 16)
+    return sizes
+
+
 def main(argv):
     tree = DEFAULT_TREE
     if argv[:1] == ['--tree']:
         tree, argv = Path(argv[1]), argv[2:]
+    data = argv[:1] == ['--data']
+    if data:
+        argv = argv[1:]
     extra = []
     if '--' in argv:
         cut = argv.index('--')
@@ -64,9 +85,20 @@ def main(argv):
         src = Path(name).resolve()
         bsd = src.name in BSD_FILES
         r = recipe(tree, BSD_RECIPE if bsd else CPP_RECIPE if src.suffix in ('.cpp', '.cc') else C_RECIPE)
-        result = subprocess.run(command(r, src, tree, extra, bsd), cwd=r['directory'], capture_output=True, text=True)
+        cmd = command(r, src, tree, extra, bsd)
+        tmp = None
+        if data:
+            tmp = tempfile.NamedTemporaryFile(suffix='.o', delete=False)
+            tmp.close()
+            cmd = [a for a in cmd if a != '-fsyntax-only'] + ['-c', '-o', tmp.name]
+        result = subprocess.run(cmd, cwd=r['directory'], capture_output=True, text=True)
         status = 'OK' if result.returncode == 0 else 'FAIL'
-        print(f'{status} {src.name}')
+        if data and result.returncode == 0:
+            sizes = data_sizes(tmp.name)
+            Path(tmp.name).unlink()
+            print(f'{status} {src.name} __DATA {sum(sizes.values())} ' + ' '.join(f'{k}={v}' for k, v in sorted(sizes.items())))
+        else:
+            print(f'{status} {src.name}')
         if result.returncode:
             sys.stderr.write(result.stderr[-6000:])
             failed += 1
