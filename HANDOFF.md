@@ -14,7 +14,27 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：代码与主机测试完成，镜像未构建（Not run on hardware，2026-12-13）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：代码与主机测试完成，cd88cg 镜像已构建，待上机（Not run on hardware，2026-12-13）
+
+- **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
+  - UniXNU-sheng `main` 上的提交：
+    - A：`9d72455`、`e0d422f`、`18f59a5`；
+    - B：`c0de66a`、`184a79e`、`4520d1b`（Ath12kWifi 指针）；
+    - C：`30f9b68`、`6910a3a`、`8993b33`；
+    - D：`2c0d519`；
+    - 修正：`118d8a3`、`f6f2fed`。
+  - Ath12kWifi 本地 `main` 快进到 `70c9b34`；GopFramebuffer 的 `local/perf-on-96c1834` 快进到 `5e1e745`；UniXNU `main` 上是 `85fbfc52`（GopFramebuffer 指针）。
+  - 集成时出了两个问题，已修：
+    - `118d8a3`：合并 `BootDiagExport.c` 时，`[sleep sys]`、`[panel power]` 两行少了右括号；
+    - `f6f2fed`（B 分支上是 `96c6864`）：`build-ath12k-wifi.py` 会给模块全局符号统一加 `nwk_` 前缀，新增的 `nw_wifi_m3_request/state` 没列进入口名单，导致链接失败。
+  - `./unixnu build payload` 不会重编内核，要先单独 `./unixnu build kernel --os macos-27`。
+  - 第一次构建时后台的 `hdiutil attach` 报 Permission denied。在前台先把 OS 映像只读挂到 `/tmp/unixnu-os-26C5035r` 后就过了，构建脚本会复用这个挂载。
+  - **内核**：`kernel.macho` SHA-256 `10b104b4ee9ae7cff3bbe1602207bcbf378e2c0e351e26e2c15a5a7d4c512c93`。
+    - `kernel-segment-slack.py`：`__TEXT` +6800 B，`__DATA` 仍 +248 B。四项同时编进来也放得下；下面按目标文件做的估计偏悲观，实际不占这一段。
+    - `check-kernel-archive-flags.py` OK。新入口和 4 个 sysctl OID 都在内核里。
+  - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg-safe-12g.img`，210,919,424 B，SHA-256 `c6caba2b47c267b9e4367c4320fe1fa29874dfc7e6f0a9a1e310e6cb4a38c5ee`。
+    - 参数与 cd88cf5-safe 相同（985 字符），NativeMetal CDHash `41a0e34b…` 在信任缓存里。
+    - 四项默认全关，只要不改它们的 sysctl，行为就和 cd88cf5 一样。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
