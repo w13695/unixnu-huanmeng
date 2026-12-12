@@ -74,14 +74,29 @@
     - `check-boot-diag-resume.py`：缺 `kits/sheng/BootProgress.c`；
     - `check-sheng-gmu-startup.py`：缺 `scripts/data/adreno-inputs.json`。
   - ArmCpu.cpp 和 RamBlock 改动用 SDK 头加 XNU 私有头只做了语法级检查，改动前后诊断数相同；RamBlock 的属性段单独编过无告警。**真正编译要等内核构建。**
-- **阻塞**：外置构建盘 `12873` 没接上。`UniXNU-build.sparsebundle` 还以 disk6 附着，但卷没挂载。接回后先 `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`，再构建内核和镜像。
+- **构建（2026-12-12，Not run on hardware）**：
+  - **构建盘**：盘接回后 `12873` 分区没自动挂载，先 `diskutil mount disk4s3`；再卸掉失效的旧附着（disk6），重新 attach。
+  - **内核** `kernel.macho` SHA-256 `6fd5d5eb5cf460627d7ef9eec72b39b991cc3a511d243cdd45fb33aa6cf1de2e`：
+    - `check-kernel-archive-flags.py` OK；本机 Data UUID `9862D68A…` 保留；新符号都在。
+    - 新脚本 `scripts/kernel-segment-slack.py` 算出余量：`__TEXT` +8496 B，`__DATA` 只剩 **+248 B**。
+  - **之前的余量估计有误**：旧 `cd88ce5` 内核的 `__DATA` 本来只剩 320 B。HANDOFF 之前写的"`__TEXT` 余量 +15 KB"来自 `kernel-text-budget.py`，它只数非代码节，没算 Mach-O 头。
+  - **第一次预链接失败**（"Native __DATA overlaps a retained segment"）：ArmCpu 深睡上下文的 280 B 静态数组把 `__DATA` 顶过了边界。修法是只在配置深睡时从堆上分配（`ArmCpu f245418`）。以后加全局变量前先跑 `kernel-segment-slack.py`。
+  - **启动参数长度**：`make-payload-variant.py` 限制参数行不超过 1000 字节，cd88ce5 的参数已用 985。所以新功能都走运行时 sysctl，深睡新增 `kern.unixnu_sleep_psci`（`ArmCpu 404cf28`、`UniXNU-sheng 049f51a`）。
+  - **镜像**（`scripts/build-image-variants.sh`，reclaim UEFI，NativeMetal `7c88cac` CDHash `41a0e34b…` 在信任缓存里）：
+    1. `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf-safe-12g.img`（210,919,424 B，SHA-256 `f8aec53ef8d500a2ed924a605958de86e737317a5db9830df4158b4e12b8445a`）：参数与 `cd88ce5-psci4-t2t3` 逐字相同（985 字符）。新功能默认全关，靠 sysctl 打开；只有 C5 的传输上限是常开的。
+    2. `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf-acd-12g.img`（SHA-256 `3b14045c35de2eb3e2d9fd145abe9a43eca20eb1458e4b13548124d7c7431362`）：在 safe 上加 `gpu-acd=1`（995 字符）。
+  - **safe 镜像上的运行时 A/B**（root，用户在平板终端执行 `sudo sysctl -w`）：
+    - `kern.unixnu_bright_save=2`：桌面合成降 DDR/L3；
+    - `kern.unixnu_disp_dfps=1`：120↔60 Hz；
+    - `kern.unixnu_fp_power=1`：指纹按需供电；
+    - `kern.unixnu_sleep_psci=0x41000044`（十进制 1090519108）：深睡。
 - **上机测试矩阵**（每一步都须用户当次同意）：
-  1. **`cd88cf-full`**：在 `cd88ce5-psci4-t2t3` 的参数上加 `cpufreq-bright-save=2 disp-dfps=1 fp-idle-power=1`。
+  1. **启动 `cd88cf-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
-  3. **深睡**：单独一张镜像，加 `platform-sleep-psci=0x41000044`。
+  3. **深睡**：`sudo sysctl -w kern.unixnu_sleep_psci=1090519108`。
      - 合盖 10 min，要看到 `[sleep psci] pd>0 err=0`、`wdt_off == wdt_on`、唤醒正常，再和 0.73 W 对比。
      - 唤不醒时只能长按电源键，因为看门狗那段时间是关的。
-  4. **ACD**：加 `gpu-acd=1`，要看到 `[gpu acd] ok=1`，再比较 2077 同频下的 GPU 功耗和温度。
+  4. **ACD**：启动 `cd88cf-acd`，要看到 `[gpu acd] ok=1`，再比较 2077 同频下的 GPU 功耗和温度。
   5. **UFS**：测 64 MiB 顺序读和 2077 读档时间。若有提升，再做 C5 第二步：RamBlock 加多槽流水读接口，ShengUfs 用多条命令并发。
   6. **休眠中 Wi-Fi 开/关各测一次**，量化 TODO-3.2 的上限，再决定是否做 MHI M3/L2。
   7. **用户运行 `scripts/tablet-power-policy.sh --apply`**。
