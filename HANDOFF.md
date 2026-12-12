@@ -131,6 +131,17 @@
       - DFPS 的进出机制正常：2 min 内进 60 Hz 45 次、退 45 次，`vtot=2198`，但每次停留很短。
   - **送显已全部零拷贝**：`[direct scanout] flips=86481 copied=0`，`[swap stats] copy=0`，所以 Wave C 计划里的"零拷贝送显"不用做。
     - 另一个现象：82,900 帧在送显前要等 GPU 画完，累计 213 s，其中 `waits>=8ms=5384`。WindowServer 合成本身很重，可能是某些图层效果在本机走了较慢的路径，待用 root 对 WindowServer 采样确认。
+- **cd88cf3（2026-12-12，Not run on hardware）**：桌面合成状态加滞回，由它驱动 L3、DDR、GPU 频率和 60 Hz DFPS（`UniXNU-sheng a538cce`）。
+  - **状态机**：CPU 调频线程里用平滑后的负载维护状态：最忙核，以及按 100% 忙折算成频率的 GPU 工作量（与 GPU 当前频率无关）。
+    - 连续 4 个窗口负载都轻才进入；平均负载到 900‰（CPU）或 380 MHz（GPU）就退出；
+    - HID 输入、游戏渲染、画面不再合成、熄屏时立即退出；
+    - `kern.unixnu_cpufreq` 里新增 `desk_state` 和 `desk_flips`。
+  - **`bright_save=2`**：桌面合成状态下降 L3 和 DDR；GPU 调频按约 70% 忙选频（reason 9），不再每次等显示就拉满。
+  - **`disp-dfps=3`**：桌面合成状态下、500 ms 内没有 HID 输入，即使有帧在刷新也保持 60 Hz；状态一翻转就唤醒显示线程。
+  - **主机测试**：`desktop-state` 56 项、GPU 桌面选频、DFPS 模式 3 都通过。
+  - **内核**：`a72abee6836c4f467c2a59edf5f7e3a5d9f7ea300f5249b3fc01c2cd5e72bd78`，`__DATA` 余量 +248 B。
+  - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf3-safe-12g.img`，SHA-256 `f195b0e352d96b6bb8506e5a381c59040d602f43f27cb7c7d861e29a9c26d0f4`。
+  - **构建时外接盘掉线两次**：重新挂载步骤是 `diskutil mount disk4s3` → 卸掉失效的旧附着 → `hdiutil attach`。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
