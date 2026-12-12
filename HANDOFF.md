@@ -113,7 +113,11 @@
   - **C5 已上机确认**：`ioreg` 里 NativeRamBlock 发布了 `IOMaximumBlockCountRead/Write=8192`、`IOMaximumByteCountRead/Write=4194304`、`IOMaximumSegmentCountRead/Write=1024`。
   - **顺序读**：用 `dd bs=4m count=256` 读开机后未进缓存的 2077 资源包，得到 **1.23 GB/s** 和 **1.16 GB/s**；`bs=64k` 读 256 MiB 是 1.0 GB/s；读完 `poison=0/0/0`，`timeouts` 没有增加。
     - `cd88cd5` 记录的是 318.5 MB/s（64 MiB），但测法不完全相同。
-    - 4 MiB 上限和流水读各占多少，要用 `kern.unixnu_ufs_readv=0` 做 A/B，需要 sudo。
+  - **UFS 流水读 A/B**（用户执行 `sudo sysctl`，每个文件都是首次读）：
+    - `ufs_readv=0`（只有 4 MiB 上限）：525 MB/s 和 465 MB/s，等待超时计数 7 → 71；
+    - `ufs_readv=1`：1.23 GB/s 和 1.16 GB/s。
+    - 结论：流水读约 **2.4 倍**；单靠 4 MiB 上限比旧的 318.5 MB/s 高约 50%（测法不完全相同）。
+  - **数据正确性**：对两个资源包从 1 GiB 偏移起各 512 MiB，先在 `ufs_readv=0` 下算 SHA-256；然后 `ufs_readv=1` 加 `sudo purge` 清缓存，从闪存重读一遍。两次哈希完全一致，`poison=0/0/0`。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
