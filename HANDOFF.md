@@ -102,6 +102,18 @@
     - `kern.unixnu_sleep_psci=0x41000044`（十进制 1090519108）：深睡。
     - `kern.unixnu_wifi_sleep_off=1`：休眠时关射频，用来量 Wi-Fi 在休眠里的功耗；
     - `kern.unixnu_ufs_readv=0/1`：UFS 流水读开关，用来对比读吞吐，出问题时立刻退回串行读。
+- **`cd88cf2-safe` 上机（2026-12-12 04:56 PST，用户进 fastboot 后 `fastboot boot`，槽位 a，重试计数 7）**：
+  - **启动**：约 60 s 后 SSH 恢复。
+  - **新 sysctl 默认值**：`bright_save=1`、`sleep_psci=0`、`wifi_sleep_off=0`、`ufs_readv=1`、`disp_dfps=0`、`fp_power=0`，都对。
+  - **回归检查全部正常**：
+    - UFS `coh=1/1`、`ah8=1/15ms/0xc0f`、`poison=0/0/0`；
+    - 显示待机就绪，VBlank `irqs=740 spur=0`；
+    - Wi-Fi ASPM `en=1`，en0 已连上；
+    - 触控 `st=4 err=0`。
+  - **C5 已上机确认**：`ioreg` 里 NativeRamBlock 发布了 `IOMaximumBlockCountRead/Write=8192`、`IOMaximumByteCountRead/Write=4194304`、`IOMaximumSegmentCountRead/Write=1024`。
+  - **顺序读**：用 `dd bs=4m count=256` 读开机后未进缓存的 2077 资源包，得到 **1.23 GB/s** 和 **1.16 GB/s**；`bs=64k` 读 256 MiB 是 1.0 GB/s；读完 `poison=0/0/0`，`timeouts` 没有增加。
+    - `cd88cd5` 记录的是 318.5 MB/s（64 MiB），但测法不完全相同。
+    - 4 MiB 上限和流水读各占多少，要用 `kern.unixnu_ufs_readv=0` 做 A/B，需要 sudo。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
