@@ -142,6 +142,19 @@
   - **内核**：`a72abee6836c4f467c2a59edf5f7e3a5d9f7ea300f5249b3fc01c2cd5e72bd78`，`__DATA` 余量 +248 B。
   - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf3-safe-12g.img`，SHA-256 `f195b0e352d96b6bb8506e5a381c59040d602f43f27cb7c7d861e29a9c26d0f4`。
   - **构建时外接盘掉线两次**：重新挂载步骤是 `diskutil mount disk4s3` → 卸掉失效的旧附着 → `hdiutil attach`。
+- **cd88cf3 上机（2026-12-12/13）**：
+  - **启动**：第一次 `fastboot boot` 后回到了 fastboot，原因未查明；`kern.unixnu_prev_log` 读出来是空的，槽位重试计数仍为 7。第二次启动成功，开机约 60 s 后 SSH 恢复。
+  - **回归检查**：UFS `coh=1/1 poison=0/0/0`，显示待机就绪，VBlank 无伪中断，触控 `err=0`。
+  - **"音乐"转圈页面下的 A/B**（纯电池，电量 41%，`power-cd88cf3-music-ab`）：
+    - 原状：~5.84 W，L3 1805 MHz，GPU 多在 L8 且只忙 8%，WindowServer ~49%。
+    - `bright_save=2`：5.6–6.0 W，L3 1267 MHz，GPU 降到 L1–L3（忙 16%），DDR 部分时间在 tier 1。
+    - 再加 `disp_dfps=1`：~5.7 W，期间进入 60 Hz 的次数为 0，因为持续动画时 AUTO 不会降频。
+    - 功耗差在电量计误差内（≤0.2 W）。这个场景里 GPU 不是耗电大头，主要是 WindowServer 的 CPU 和 120 Hz 刷新。
+  - **状态翻转**：v2 的状态机在原状时约每 5 s 翻 2 次，开 `bright_save=2` 后每 5 s 翻 8–12 次，GPU 档位跟着在 1/3/4/5 之间跳。
+    - 原因：平滑按调频窗口计算，窗口只有 8–16 ms，时间常数约 64 ms。
+    - 修正 `UniXNU-sheng 0ea30e5`：改成按真实时间平滑（400 ms），进入要 200 ms，进入后至少停留 1 s，加退出原因计数 `desk_exit`。
+    - 同一提交里，DFPS 模式 3 改为只看 calm（没有 HID、没有游戏、亮屏），不再看负载；`bright_save=2` 的 L3/DDR 接管只在有帧合成时生效。
+    - 待编进 cd88cf4 后上机验证。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
