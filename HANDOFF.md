@@ -118,6 +118,19 @@
     - `ufs_readv=1`：1.23 GB/s 和 1.16 GB/s。
     - 结论：流水读约 **2.4 倍**；单靠 4 MiB 上限比旧的 318.5 MB/s 高约 50%（测法不完全相同）。
   - **数据正确性**：对两个资源包从 1 GiB 偏移起各 512 MiB，先在 `ufs_readv=0` 下算 SHA-256；然后 `ufs_readv=1` 加 `sudo purge` 清缓存，从闪存重读一遍。两次哈希完全一致，`poison=0/0/0`。
+  - **亮屏 A/B**（纯电池，`usb=0`；用户执行 `sudo sysctl`。sudo 的指纹 PAM 已按用户要求在 `/etc/pam.d/sudo_local` 注释掉，备份为 `.bak`）：
+    - **第 1 轮作废**：前台"音乐"窗口里一直在跑的 Core Animation 动画，让 WindowServer 占 72% CPU、GPU 处于 L8 忙 35%，整机 7.7 W。
+      - 冻结"音乐"进程不起作用，因为这类动画由渲染服务器自己执行；关掉窗口后 WindowServer 降到 3.2%，整机 5.2 W。
+      - 这一个前台动画就多耗约 **2.5 W**。
+      - 这种持续高负载下，`bright_save=2` 的判定时断时续（每秒约 85 次判成桌面合成），而升档立即生效、降档要连续满足，所以 L3 和 DDR 始终降不下来。
+    - **第 2 轮（静止桌面，活动监视器开着）**：
+      - 原状约 4.58 W；
+      - `bright_save=2` 约 4.52 W；
+      - 再加 DFPS 约 4.36 W；
+      - 差值接近电量计分辨率。
+      - DFPS 的进出机制正常：2 min 内进 60 Hz 45 次、退 45 次，`vtot=2198`，但每次停留很短。
+  - **送显已全部零拷贝**：`[direct scanout] flips=86481 copied=0`，`[swap stats] copy=0`，所以 Wave C 计划里的"零拷贝送显"不用做。
+    - 另一个现象：82,900 帧在送显前要等 GPU 画完，累计 213 s，其中 `waits>=8ms=5384`。WindowServer 合成本身很重，可能是某些图层效果在本机走了较慢的路径，待用 root 对 WindowServer 采样确认。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
