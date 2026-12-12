@@ -8,6 +8,8 @@
 /LLM-Docs/
 /UniXNU_macOS/
 /*-pr-*/
+# Feature worktrees built on a checkout's local main (not yet a PR branch).
+/*-feat-*/
 # Clean build checkouts (git worktrees at a commit, without another session's uncommitted work).
 /*-build-*/
 
