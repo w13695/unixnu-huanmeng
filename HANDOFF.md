@@ -167,6 +167,20 @@
   - **修法（待做）**：
     1. 每档至少停留 3 s，只有 HID 输入时立即切回 120 Hz；"游戏渲染"判定加时间滞回；
     2. 只在 VBlank 中断之后的空档里同时改两路 INTF；`VID_CFG0` 只在打开 DFPS 模式时写一次。
+- **DFPS v3 修复（`UniXNU-sheng 1a151a5`，Not run on hardware）**：
+  - **策略**（`sheng_disp_dfps_decide`）：
+    - 退回 120 Hz 立即生效：HID 输入、熄屏、休眠、识别为游戏、AUTO 模式下出现新帧；
+    - 进入 60 Hz 要求距上次切换至少 3 s；
+    - DESKTOP 模式在 2 s 没有 HID 输入后，即使有帧在刷新也进入 60 Hz；
+    - 游戏判定：GPU 工作量（折算到 100% 忙的 MHz）约 1 s 平均值 ≥ 400 MHz，判定后保持 10 s。这个量不随刷新率变化，所以不会形成反馈环。
+  - **时序**：工作线程只负责发起切换请求，由 INTF_1 VSYNC 中断在同一个垂直消隐期里写两路 INTF；没有可用的 VSYNC 中断就不切换。DSI 的 AVR 开关只在第一次进入时写一次，DFPS 关闭或面板进入待机时才清掉。
+  - **看门狗**：切换后 3 s 内，送显锁存超过 50 ms 的次数涨了 ≥ 3，就自动关掉 DFPS 并记一次故障。
+  - **诊断**：`[disp dfps]` 新增 `irq`（在中断里完成的切换数）、`to`（等 VSYNC 超时、未切换的次数）、`fault`、`dsi_avr`。
+  - **主机测试**：`check-display-standby-host.py` C/C++ 各 520 项通过；驱动文件用 `-Wall -Wextra` 做语法检查，零告警。
+  - **上机顺序**：
+    1. 先在静止桌面试模式 1；
+    2. 再在"音乐"转圈页面试模式 3，用户看着屏幕。
+    - 出问题时执行 `sudo sysctl -w kern.unixnu_disp_dfps=0`，或熄屏再亮屏。
 - **上机测试矩阵**（每一步都须用户当次同意）：
   1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
