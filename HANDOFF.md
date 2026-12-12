@@ -85,18 +85,30 @@
   - **镜像**（`scripts/build-image-variants.sh`，reclaim UEFI，NativeMetal `7c88cac` CDHash `41a0e34b…` 在信任缓存里）：
     1. `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf-safe-12g.img`（210,919,424 B，SHA-256 `f8aec53ef8d500a2ed924a605958de86e737317a5db9830df4158b4e12b8445a`）：参数与 `cd88ce5-psci4-t2t3` 逐字相同（985 字符）。新功能默认全关，靠 sysctl 打开；只有 C5 的传输上限是常开的。
     2. `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf-acd-12g.img`（SHA-256 `3b14045c35de2eb3e2d9fd145abe9a43eca20eb1458e4b13548124d7c7431362`）：在 safe 上加 `gpu-acd=1`（995 字符）。
+  - **第二轮（cd88cf2，最新，上机用这一版）**：在 cd88cf 基础上新增：
+    - TODO-3.2 第一步：`kern.unixnu_wifi_sleep_off`，休眠时关射频，`UniXNU-sheng dc47b06`；
+    - caihong 风格的 UFS 流水读：ShengUfs `85c782b`、RamBlock `91c01ff`，总开关 `kern.unixnu_ufs_readv`，默认开。
+    - 内核 SHA-256 `481ec6586fe16ad0d09361bf250286e0fe40c28d0c7ba7a34563737f8eb9ccc4`，`__TEXT` 余量 +8400 B，`__DATA` 余量 +248 B，编译参数检查 OK。
+    - 镜像：
+      - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf2-safe-12g.img`：SHA-256 `08416a8ec8abe519bb3ead9beeac498772324eb76219233d120ec492467c1487`，参数 985 字符，与 cd88ce5-psci4-t2t3 相同；
+      - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cf2-acd-12g.img`：SHA-256 `c67afd401c7864f8c2125ce0a4a745ca42c51d2afff2295356ad221990034478`。
+    - 主机测试全过：ShengUfs 4/4、RamBlock `direct`（含多暂存缓冲读）/`persist`/`writeback`/`concurrent`/`seeddisk`、Wi-Fi 9 项、休眠、调频。
+    - 已有失败：`check-wifi-event.py`、`check-wifi-firmware.py`、RamBlock `Test/sparse.cpp`，在不含改动的代码上同样失败。
+    - TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、caihong 2 层 DPU 合成只有设计，带测量门槛，见计划第 5 节。
   - **safe 镜像上的运行时 A/B**（root，用户在平板终端执行 `sudo sysctl -w`）：
     - `kern.unixnu_bright_save=2`：桌面合成降 DDR/L3；
     - `kern.unixnu_disp_dfps=1`：120↔60 Hz；
     - `kern.unixnu_fp_power=1`：指纹按需供电；
     - `kern.unixnu_sleep_psci=0x41000044`（十进制 1090519108）：深睡。
+    - `kern.unixnu_wifi_sleep_off=1`：休眠时关射频，用来量 Wi-Fi 在休眠里的功耗；
+    - `kern.unixnu_ufs_readv=0/1`：UFS 流水读开关，用来对比读吞吐，出问题时立刻退回串行读。
 - **上机测试矩阵**（每一步都须用户当次同意）：
-  1. **启动 `cd88cf-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
+  1. **启动 `cd88cf2-safe`**：先确认没有回归（UFS、显示待机、触控、休眠唤醒），再在这张镜像上用 sysctl 逐项打开新功能。
   2. **亮屏 A/B**：`kern.unixnu_bright_save=1/2`，看功耗和 `desk=`；拖窗 `window_drag_bench.js` 不掉帧；2077 不回退。
   3. **深睡**：`sudo sysctl -w kern.unixnu_sleep_psci=1090519108`。
      - 合盖 10 min，要看到 `[sleep psci] pd>0 err=0`、`wdt_off == wdt_on`、唤醒正常，再和 0.73 W 对比。
      - 唤不醒时只能长按电源键，因为看门狗那段时间是关的。
-  4. **ACD**：启动 `cd88cf-acd`，要看到 `[gpu acd] ok=1`，再比较 2077 同频下的 GPU 功耗和温度。
+  4. **ACD**：启动 `cd88cf2-acd`，要看到 `[gpu acd] ok=1`，再比较 2077 同频下的 GPU 功耗和温度。
   5. **UFS**：测 64 MiB 顺序读和 2077 读档时间。若有提升，再做 C5 第二步：RamBlock 加多槽流水读接口，ShengUfs 用多条命令并发。
   6. **休眠中 Wi-Fi 开/关各测一次**，量化 TODO-3.2 的上限，再决定是否做 MHI M3/L2。
   7. **用户运行 `scripts/tablet-power-policy.sh --apply`**。
