@@ -135,6 +135,9 @@
       - `[direct scanout] latch>50ms=0`、`[disp vblank] susp=0 spur=0`、`[touch] st=4 err=0 wake=4/0/4/4 rc=0 fw=0x13`（触控 TDDI 固件重载正常）。
     - 说明偏压断电/上电序列（GPIO 30/31/133）、CMD DMA 长包发送、`DISP_CC` 门控恢复和触控重载全部跑通，**仅画面解码花屏**。
     - 核对本机 `uefi-sheng` 启动时使用的 N81A 双 DSI DSC 面板配置，定位到与 `ShengPanelPower.h`（取自主线 `panel-novatek-nt36532e.c`）的关键差异：UEFI 初始化在 `0x90 0x03` 之后通过面板 DSC 寄存器 `0x91`（16 B）与 `0x92`（2 B）直接下发压缩参数（而非只发标准 MIPI `0x0A` PPS，且 `first_line_bpg_offset` / `pic_width` 分片及页 `0x27` 寄存器 `0xd1` 亦存在差异）。待按实机面板 DSC 序列修正后复测。
+  - **第六轮（2026-12-13 19:29）：Wave C C3 / TODO-3.1a 簇级 PSCI 深睡（`kern.unixnu_panel_bias_sleep=0 kern.unixnu_sleep_psci=1090519108`［`0x41000044`］）实机失败——合盖休眠后睡死唤不醒**：
+    - `fastboot devices` 为空、ping 不通，开盖及短按电源键均无法唤醒（因深睡期间关闭了 Gunyah 看门狗，只能长按电源键强重启）。
+    - **⚠ 修复前不要再测 `0x41000044` 与系统级 `0x4100c344`**（未满足计划第 5.1 节前提门槛）。下次开机后先读 `kern.unixnu_prev_log` 看是否有残余休眠日志，再排查 `ArmCpu` `sleepBootWait` 主核 `CPU_SUSPEND` 断电唤醒路径（TLMM 中断在簇断电后是否能经 PDC 路由到 GIC、或 `start_cpu → initCPU(!boot)` 复位恢复路径卡死）。
   - **新记录问题（2026-12-13，已定位为键盘壳侧，非驱动问题）**：用户报告键盘壳数字键 `5` 间歇性失灵、重吸后恢复。19:21 趁失灵现场实测连按 5 次 `5` 键前后 `ShengTouchpadTiming` 对比：`kbd_rep` 保持 `130 → 130 (+0)`、`other +28 == 2 × cmds(+14)`、`i2c_fail=0`、`inputEnabled=1`，确认键盘壳 MCU/硬件未向平板发任何 Report `0x05` 帧，**100% 排除 macOS 与驱动问题**。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
