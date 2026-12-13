@@ -77,6 +77,14 @@
       - 结论：**SPI 635 不跟 GPIO 171 走**。PDC 脚关着、盖子合着，它也一直有电平，按主线 dtsi/pinctrl 推出来的"GPIO 171 → PDC 120 → SPI 635"在本机固件、Gunyah 下不成立。bit 2 现在无害，但也没用。
       - 要真正接上 PDC 开盖唤醒，得先查清 SPI 635 在本机到底接的是什么，以及开盖 GPIO 实际映射到哪个 PDC 脚、哪个 SPI。
     - 唤醒后触控 `st=4 err=0`，负载 7。Wi-Fi 重连稍慢，第一次 SSH 超时。
+    - **第二轮：`kern.unixnu_sleep_system=1`、`kern.unixnu_wifi_sleep_off=2`，合盖约 1 分钟后开盖（WFI 休眠）**：
+      - A bit 1：`[sleep sys] sets=1 cleared=1 votes=6 err=0`。休眠前写入 6 个投票（SH0/MC0/ACV + MMCX/MXC/MM1），醒来后清空。醒来后显示、UFS、触控都正常，说明唤醒集没有把 DDR 或视频的投票留在 0。
+        - WFI 下这两个集不会被 RSC 执行；要真正省电，需要系统级 PSCI。
+      - **B 档位 2（MHI M3）通过**：
+        - `[wifi sleep] off=1 on=1`，`[wifi sleep link] m3=1 m3_last=1`；
+        - 日志：`MHI in M3` → `link for sleep: M3` → 醒来 `MHI M3 left, state 2, wakeup 0` → `radio on applied`；
+        - 没有重载固件，Wi-Fi 自动重连，en0 `active`。
+      - `[sleep] sleeps=2 woke=2`，都是开盖唤醒。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
