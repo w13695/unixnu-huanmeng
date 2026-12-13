@@ -85,6 +85,17 @@
         - 日志：`MHI in M3` → `link for sleep: M3` → 醒来 `MHI M3 left, state 2, wakeup 0` → `radio on applied`；
         - 没有重载固件，Wi-Fi 自动重连，en0 `active`。
       - `[sleep] sleeps=2 woke=2`，都是开盖唤醒。
+    - **第三轮：D 模式 2，`kern.unixnu_dpu_layers=2`**：
+      - 退出再登录**不会重启 WindowServer**（进程已跑了 40 分钟，`ioreg` 里已经是 `MaxNumLayers=2`）。
+      - `killall WindowServer` 和 `launchctl kickstart -k system/com.apple.WindowServer` 都没起作用，后者报"操作不允许"（SIP）。
+      - `sudo kill -9 $(pgrep -x WindowServer)` 才把它杀掉，会话也随之注销；新的 WindowServer 起来 43 s 时，`two_layer_swaps` 还是 0。
+      - 开关只在内存里，重启后会回到 1。所以模式 2/3 只能在开机后先设开关，再杀 WindowServer 才生效。
+      - **约 3 分钟后平板掉线，ping 不通；12:03 之前平板自己复位进了 fastboot。**
+        - 当时还开着 `sleep_system=1`、`wifi_sleep_off=2`。
+        - 原因未查明，怀疑点：
+          1. D 模式 2 的计数代码会解引用请求里第 1 层的 surface 指针，原来的代码从不碰第 1 层；
+          2. WindowServer 重启后的休眠/唤醒。
+        - 下一步：再从内存启动一次，读 `kern.unixnu_prev_log`。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
