@@ -60,6 +60,13 @@
       1. 醒着时一旦触发，用 `armcpu_spi_mask` 屏蔽这条线并计数；
       2. 在 `[sleep sys]` 里记录 PDC bank/cfg 的读回值和开盖电平；
       3. 查清这条线为什么一直有电平，再决定 PDC 开盖唤醒怎么接。
+  - **修复 `dd7981a`（功能分支上的提交见 `git -C UniXNU-sheng-feat-sleep-system log -1`），已构建 cd88cg2，Not run on hardware**：
+    - 线挂上后立即用 `armcpu_spi_mask` 屏蔽；只在"即将休眠"通知时、bit 2 开着才打开，这样 ArmCpu 等待时会把它当唤醒源。
+    - 醒着时一触发，处理函数立刻屏蔽并计数；醒来、或不休眠时也会再屏蔽。这样即使线一直有电平，也只多吃一次中断。
+    - 新诊断行 `[sleep sys pdc]`：关脚之后的 bank/cfg 读回值、第一次醒着触发时的 bank/cfg 和开盖 IO、屏蔽次数。
+    - 主机测试 215 项 + 接线检查通过，内核参数编译 OK。
+    - 内核 SHA-256 `53da04df66a83d43ed49bf02f9da44384c4dc7101ec335e6c97bf39cf69a88e0`：`__TEXT` +6800 B，`__DATA` +248 B，编译参数检查 OK。
+    - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg2-safe-12g.img`，SHA-256 `476c77d88f4cebc631934745531ab02f3c438a2573830596bc55848ba6d4676a`，参数 985 字符，CDHash 在信任缓存里。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
