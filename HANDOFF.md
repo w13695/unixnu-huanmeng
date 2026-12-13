@@ -128,6 +128,13 @@
     - 唤醒后背光恢复（`[backlight bl_en] mask=0x3`）、`INTF` 帧计数继续递增，但**面板目视全黑（背光亮但无画面）**，且 `[disp pm]` 永久落入 **`fsm=4 (SHENG_DISP_STATE_FAULTED)`**，无法再通过合开盖恢复。
     - 顺带暴露 `ShengDisplayStandby.cpp:642-647` 另一处 Bug：`executeEnterStandby()` 在发 `DCS 0x28` 前调用了 `vblankSuspend(st)`，但 `sendDualDsiDcsShort(0x28)` 失败提前 `return false` 时漏调 `vblankResume(st)`，导致 `[disp vblank]` 永久卡死在 `susp=1`（`irqs` 冻结）。
     - 待修：（1）排查 SM8550 视频模式下动态改写 `DSI VID_CFG0 BIT(29)` / `INTF AVR` 导致 `st0=0x200b` / `intf st=0x3` 的硬件序列问题；（2）`executeEnterStandby()` 所有失败退出路径补齐 `vblankResume(st)` 与 DSI 恢复。
+  - **第五轮（2026-12-13 19:24）：C（TODO-3.3 面板偏压休眠 `kern.unixnu_psci_idle=0 kern.unixnu_panel_bias_sleep=2`）实机验证——通断电、CMD DMA 长包与触控恢复全部零错，但唤醒画面花屏**：
+    - 干净重启 `cd88cg2-safe`（用户同意 `fastboot boot`，槽位 a，重试计数 7）后，设 `panel_bias_sleep=2` 并熄屏再唤醒：
+      - `[panel power] en=2 cuts=1 cold_ups=1 inits=1 init_fail=0 fail_at=0 refused=0 up_ms=50 pps=0`；
+      - `[disp pm] fsm=0 gated=0 slp=4 wk=4 dcs=108/0 intf_f=0/0 clk=40/40/0 to=0 err=0 wk_ms=194`；
+      - `[direct scanout] latch>50ms=0`、`[disp vblank] susp=0 spur=0`、`[touch] st=4 err=0 wake=4/0/4/4 rc=0 fw=0x13`（触控 TDDI 固件重载正常）。
+    - 说明偏压断电/上电序列（GPIO 30/31/133）、CMD DMA 长包发送、`DISP_CC` 门控恢复和触控重载全部跑通，**仅画面解码花屏**。
+    - 核对本机 `uefi-sheng` 启动时使用的 N81A 双 DSI DSC 面板配置，定位到与 `ShengPanelPower.h`（取自主线 `panel-novatek-nt36532e.c`）的关键差异：UEFI 初始化在 `0x90 0x03` 之后通过面板 DSC 寄存器 `0x91`（16 B）与 `0x92`（2 B）直接下发压缩参数（而非只发标准 MIPI `0x0A` PPS，且 `first_line_bpg_offset` / `pic_width` 分片及页 `0x27` 寄存器 `0xd1` 亦存在差异）。待按实机面板 DSC 序列修正后复测。
   - **新记录问题（2026-12-13，已定位为键盘壳侧，非驱动问题）**：用户报告键盘壳数字键 `5` 间歇性失灵、重吸后恢复。19:21 趁失灵现场实测连按 5 次 `5` 键前后 `ShengTouchpadTiming` 对比：`kbd_rep` 保持 `130 → 130 (+0)`、`other +28 == 2 × cmds(+14)`、`i2c_fail=0`、`inputEnabled=1`，确认键盘壳 MCU/硬件未向平板发任何 Report `0x05` 帧，**100% 排除 macOS 与驱动问题**。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
