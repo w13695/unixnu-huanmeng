@@ -67,6 +67,16 @@
     - 主机测试 215 项 + 接线检查通过，内核参数编译 OK。
     - 内核 SHA-256 `53da04df66a83d43ed49bf02f9da44384c4dc7101ec335e6c97bf39cf69a88e0`：`__TEXT` +6800 B，`__DATA` +248 B，编译参数检查 OK。
     - 镜像 `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg2-safe-12g.img`，SHA-256 `476c77d88f4cebc631934745531ab02f3c438a2573830596bc55848ba6d4676a`，参数 985 字符，CDHash 在信任缓存里。
+  - **cd88cg2-safe 上机（用户同意，`fastboot boot`，槽位 a，重试计数 7）**：
+    - 开机 32 s 后 SSH 就能连上。开关全关时回归检查正常：送显 `copied=0`、显示待机、VBlank、UFS、ASPM、触控都正常。
+    - **A bit 2（开盖 PDC）**：
+      - 修复有效：打开后醒着 10 s 里 `awake_irq` 一直是 0，负载正常。
+      - 关脚后读回：bank `0x0`（pin 120 的使能位已清），cfg `0x4`（高电平触发）。
+      - 合盖再开盖：`[sleep] sleeps=1 lid=1 woke=1`，靠 TLMM 开盖唤醒；`[sleep sys] lid_armed=1 lid_wakes=0 awake_irq=1`。
+      - `[sleep sys pdc]`：在"即将休眠"打开这条线时，它立刻触发一次并被屏蔽；当时 bank 为 `0x0`、cfg 为 `0x4`，开盖 IO 为 0（盖子合着）。
+      - 结论：**SPI 635 不跟 GPIO 171 走**。PDC 脚关着、盖子合着，它也一直有电平，按主线 dtsi/pinctrl 推出来的"GPIO 171 → PDC 120 → SPI 635"在本机固件、Gunyah 下不成立。bit 2 现在无害，但也没用。
+      - 要真正接上 PDC 开盖唤醒，得先查清 SPI 635 在本机到底接的是什么，以及开盖 GPIO 实际映射到哪个 PDC 脚、哪个 SPI。
+    - 唤醒后触控 `st=4 err=0`，负载 7。Wi-Fi 重连稍慢，第一次 SSH 超时。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
