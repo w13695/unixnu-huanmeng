@@ -101,7 +101,10 @@
           - 在此之前：3269 s 出现 `PMRD: assertionsUser 0x40->0x0`（用户不再活动），3278–3280 s 连续出现 `PMRD: power event 14`（屏幕休眠）。屏幕一关，`armcpu-psci-idle=4` 就把 `parked_mask` 里的大核在空闲时送进 PSCI CPU_SUSPEND 断电，但 XNU 仍把它们当作在运行，stackshot 的跨核调用等不到它们。
           - **四项新功能都不在这条路径上**：调用栈全在 XNU 的 stackshot/调试器代码里，D 模式 2 的计数代码不在栈上。这是已有的 ArmCpu 模式 4 与 stackshot 之间的问题，cd88cf5-safe 用的是同样的参数。这次正好撞上，大概是 `kill -9 WindowServer` 之后有进程去抓 stackshot。
           - 规避：之后测试前先 `sysctl -w kern.unixnu_psci_idle=0`（运行时开关）关掉熄屏驻留，或者测试时保持亮屏。根治需要另外修 ArmCpu：要么驻留的核能响应调试器的跨核调用，要么在 stackshot 前把它们唤醒。
-          - **ArmCpu 修复（2026-12-13，Not run on hardware）**：worktree `ArmCpu-pr-parked-debugger-xcall`，分支 `fix/parked-debugger-xcall`，提交 `d5a0c9d`，基于本地 `404cf28`。未推送，未并入本地 `main`，没有构建镜像。
+          - **ArmCpu 修复（2026-12-13，Not run on hardware）**：worktree `ArmCpu-pr-parked-debugger-xcall`，分支 `fix/parked-debugger-xcall`，提交 `d5a0c9d`，基于本地 `404cf28`。未推送，没有构建内核和镜像。
+            - 已并入本地：`UniXNU/drivers/ArmCpu` 快进到 `d5a0c9d`，UniXNU `main` 上的指针提交是 `fd3beb44`。
+            - 外置盘插回后补跑了 `check-board-compile.py`（内核记录的编译参数加 `-Werror`）：OK；`--data` 显示 `__DATA` 前后都是 10992 B，没有增长（新计数器在堆上的每核槽位里）。
+            - `UniXNU/scripts/check-armcpu-diagnostic-paths.py` 失败，是原有问题：脚本还在找 `"msr icc_eoir1_el1, %0; isb"`，ArmCpu 从 `4168c17` 起改成了换行分隔，`404cf28` 上同样失败。
             - 原因（读 XNU 源码 `model_dep.c`、`cpu_common.c`、`arm64/cpu.c`）：
               - `DebuggerXCallEnter` 先给每个它认为在运行的核发 IPI，全部发完才开始等 `debug_ack_timeout`：240000 tick，按 19.2 MHz 是 12.5 ms。
               - 驻留在 PSCI 断电里的核，在 XNU 看来仍在运行（处理器状态是 IDLE，不算离线）。它要先由 hypervisor 和固件上电，再走内核的复位路径，才能接到 IPI。长时间驻留后，这一步超过了 12.5 ms，3–7 号核都没有应答。
@@ -114,7 +117,7 @@
             - 验证：
               - `check-psci-idle-host.py`：C 和 C++ 各 256 项 PASS。其中的会合模型：不先唤醒时，3–7 号核超时；先唤醒后，全部应答；丢一次唤醒也能补上。
               - `check-sleep-host.py`（1053 项）、`check-mmio-access.py`：PASS。
-              - `check-board-compile.py` 没跑：外置盘拔了，构建树不在。替代检查：把新增的函数原样抽出，按 xnu-12377.121.6 的接口声明，在 arm64e 下用 `-Wall -Wextra -Werror` 编译通过。`mp_kdp_trap` 是 `model_dep.c` 里的非 static 全局，arm64 头文件里没有与之冲突的声明。
+              - `check-board-compile.py`：OK（见上）。`mp_kdp_trap` 是 `model_dep.c` 里的非 static 全局，arm64 头文件里没有与之冲突的声明；链接要到构建内核时才会检验。
             - 查重：`git fetch --all` 后，`git log --all -S mp_kdp_trap` 和 `-S DebuggerXCall` 只找到本提交；`gh search prs --owner UniXNU` 查 `stackshot`、`debugger synch`，`--repo UniXNU/ArmCpu` 查 `psci`。查过，没有。
             - 上机要看的：熄屏驻留后跑一次 `sudo spindump`，或等系统自己抓 stackshot。应当不复位，`[cpu psci]` 的 `dbg wake` 增加、`to=0`；`most_us` 就是实测的唤醒时间。
             - 提 PR 前要在 `origin/main`（已含 PR #9）上重做：本地 `404cf28` 还带着模式 5 和深睡等待，上游没有。
