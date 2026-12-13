@@ -101,6 +101,7 @@
           - 在此之前：3269 s 出现 `PMRD: assertionsUser 0x40->0x0`（用户不再活动），3278–3280 s 连续出现 `PMRD: power event 14`（屏幕休眠）。屏幕一关，`armcpu-psci-idle=4` 就把 `parked_mask` 里的大核在空闲时送进 PSCI CPU_SUSPEND 断电，但 XNU 仍把它们当作在运行，stackshot 的跨核调用等不到它们。
           - **四项新功能都不在这条路径上**：调用栈全在 XNU 的 stackshot/调试器代码里，D 模式 2 的计数代码不在栈上。这是已有的 ArmCpu 模式 4 与 stackshot 之间的问题，cd88cf5-safe 用的是同样的参数。这次正好撞上，大概是 `kill -9 WindowServer` 之后有进程去抓 stackshot。
           - 规避：之后测试前先 `sysctl -w kern.unixnu_psci_idle=0`（运行时开关）关掉熄屏驻留，或者测试时保持亮屏。根治需要另外修 ArmCpu：要么驻留的核能响应调试器的跨核调用，要么在 stackshot 前把它们唤醒。
+  - **新记录问题（2026-12-13，未定位）**：用户报告键盘壳数字键 `5` 存在间歇性失灵，重吸键盘壳后恢复。已记录于 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)（已核查 `KeyboardProbe.cpp` 对 Report `0x05` 透传不做单键过滤，待下次复现时重吸前先抓现场取证）。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
