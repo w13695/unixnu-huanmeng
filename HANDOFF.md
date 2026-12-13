@@ -128,7 +128,7 @@
     - 唤醒后背光恢复（`[backlight bl_en] mask=0x3`）、`INTF` 帧计数继续递增，但**面板目视全黑（背光亮但无画面）**，且 `[disp pm]` 永久落入 **`fsm=4 (SHENG_DISP_STATE_FAULTED)`**，无法再通过合开盖恢复。
     - 顺带暴露 `ShengDisplayStandby.cpp:642-647` 另一处 Bug：`executeEnterStandby()` 在发 `DCS 0x28` 前调用了 `vblankSuspend(st)`，但 `sendDualDsiDcsShort(0x28)` 失败提前 `return false` 时漏调 `vblankResume(st)`，导致 `[disp vblank]` 永久卡死在 `susp=1`（`irqs` 冻结）。
     - 待修：（1）排查 SM8550 视频模式下动态改写 `DSI VID_CFG0 BIT(29)` / `INTF AVR` 导致 `st0=0x200b` / `intf st=0x3` 的硬件序列问题；（2）`executeEnterStandby()` 所有失败退出路径补齐 `vblankResume(st)` 与 DSI 恢复。
-  - **新记录问题（2026-12-13，未定位）**：用户报告键盘壳数字键 `5` 存在间歇性失灵，重吸键盘壳后恢复；18:23 复现一次并在 18:28 未拔壳自行恢复（SSH 查 `ShengTouchpadTiming` 与日志：`i2c failures=0`、`attached=1 after 1 attaches`、`auth=4`、无链路中断）。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
+  - **新记录问题（2026-12-13，已定位为键盘壳侧，非驱动问题）**：用户报告键盘壳数字键 `5` 间歇性失灵、重吸后恢复。19:21 趁失灵现场实测连按 5 次 `5` 键前后 `ShengTouchpadTiming` 对比：`kbd_rep` 保持 `130 → 130 (+0)`、`other +28 == 2 × cmds(+14)`、`i2c_fail=0`、`inputEnabled=1`，确认键盘壳 MCU/硬件未向平板发任何 Report `0x05` 帧，**100% 排除 macOS 与驱动问题**。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 

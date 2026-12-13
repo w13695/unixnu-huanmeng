@@ -1,6 +1,6 @@
 # 键盘壳按键 `5` 间歇性失灵，重吸键盘壳后恢复（2026-12-13）
 
-状态：**已记录，未定位**（仅核对了驱动源码与在位 `ioreg`，未复现现场抓包）。
+状态：**已定位（键盘壳侧硬件/壳内 MCU 未上报，非 macOS 驱动问题）**。
 
 ## 现象
 
@@ -10,6 +10,12 @@
 - **2026-12-13 18:23–18:28 补充观测**：
   - 18:23 再次出现 `5` 键失灵；期间日志显示 18:21:47 曾有一次 `lid closed` → 367 ms 后 `lid open`（本轮开机 `sleeps=1`）。
   - 18:28 未拔插键盘壳即自行恢复；SSH 读 `ShengTouchpadTiming` 显示本次开机全程 `i2c failures=0`、`last i2c error=0x0`、`attached=1 after 1 attaches`、`auth=4`、无链路中断或重连日志。说明并非主机 I2C 故障或 Pogo 断连，更偏向键盘壳内键轴/矩阵接触或壳内 MCU 扫描状态偶发异常（下次再复现时趁失灵瞬间由 SSH 实时比对 `native_keyboard_stats[7]` 低 8 位即可 100% 锁死）。
+- **2026-12-13 19:21–19:22 失灵现场决定性取证（`cd88cg2-safe` 重启后开机 18 min）**：
+  - 趁 `5` 键处于失灵状态且未拔插键盘壳，经 SSH 在按键前后读取 `ShengKeyboardCover` 的 `ShengTouchpadTiming`（完整导出 `native_keyboard_stats[0..16]`）：
+    - **按 `5` 之前**：`interrupts=1803`, `frames=1894`, `kbd_rep (stats[7]&0xff)=130`, `cons_rep=0`, `tp_rep=688`, `attach=0x101`, `inputEnabled=1`, `i2c_fail=0`, `cmds=224`, `auth=4`, `other=441`。
+    - 用户连续按下并松开 `5` 键 **5 次**（全程未碰触控板和其他键），等待保活 `tick()` 自动刷出最新计数后读取：
+    - **按 `5` 之后**：`interrupts=1847 (+44)`, `frames=1945 (+51)`, **`kbd_rep=130 (+0)`**, `cons_rep=0 (+0)`, `tp_rep=688 (+0)`, `attach=0x101`, `i2c_fail=0 (+0)`, `cmds=238 (+14)`, `auth=4 (+0)`, **`other=469 (+28)`**（`+28` 严格等于 `2 × cmds(+14)` 的保活应答，其余 `+23` 为加速度计帧）。
+  - **结论**：连按 5 次 `5` 键期间，键盘壳 MCU（`0x38`）/ WN8030 向平板主板发送的键盘 HID 报告（Report `0x05`）和异常帧数量均为严格 **`0`**，同时 I2C 零错、认证正常、`inputEnabled=1`。**100% 排除 macOS 系统与 `KeyboardProbe` / `ShengKeyboardCover` 驱动问题**，故障位于小米键盘壳内部（`5` 键物理按键/矩阵接触不良，或壳内 MCU `0x38` 矩阵扫描偶发失效）。
 
 ## 驱动代码核查（只读）
 
