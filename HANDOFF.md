@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：代码与主机测试完成，cd88cg 镜像已构建，待上机（Not run on hardware，2026-12-13）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：代码与主机测试完成，cd88cg 镜像已构建并上机，开关关闭时回归检查正常，各功能逐项验证中（2026-12-13）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -35,6 +35,17 @@
   - **镜像**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg-safe-12g.img`，210,919,424 B，SHA-256 `c6caba2b47c267b9e4367c4320fe1fa29874dfc7e6f0a9a1e310e6cb4a38c5ee`。
     - 参数与 cd88cf5-safe 相同（985 字符），NativeMetal CDHash `41a0e34b…` 在信任缓存里。
     - 四项默认全关，只要不改它们的 sysctl，行为就和 cd88cf5 一样。
+- **cd88cg-safe 上机（2026-12-13，用户同意后 `fastboot boot`；槽位 a，重试计数 a/b 都是 7，只从内存启动）**：
+  - 用户进入桌面后，按用户给的局域网地址 SSH 连上，主机密钥按固定的旧值校验。注意 mDNS 上看不到平板；Wi-Fi 省电时 ping 延迟 69–694 ms，第一次 SSH 超时，把连接超时放长后连上。
+  - 新 sysctl 默认值都对：`sleep_system=0`、`panel_bias_sleep=0`、`dpu_layers=1`、`wifi_sleep_off=0`、`sleep_psci=0`。
+  - **回归检查全部正常**：
+    - `[direct scanout]` `copied=0 latch>50ms=0`；
+    - 显示待机 `rdy=1 mode=3`，VBlank `spur=0 fault=0`，DFPS 关；
+    - UFS `poison=0/0/0`；
+    - Wi-Fi ASPM `en=1`，en0 已连上；
+    - 触控 `st=4 err=0`；
+    - `hw.memsize` 11.23 GB；
+    - 新诊断行在开关关闭时不出现。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
