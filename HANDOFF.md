@@ -146,6 +146,15 @@
       - 但 `IOMFB Debug Info` 的 `Last Swap Layers Array` 显示，开启 `MaxNumLayers=2` 后 WindowServer 往 Layer 0 提交了 **`128×128` BGRA 非全屏小 surface**（`Surface ID=22, 65536 B`，`surfaces[1..3]=0`）；
       - `[swap stats]` 停在 `flips=5081`, `blank=1`, `copy=1`, `retires=5082`, `to_boot=2`，之后 30 s 内 `validated`（`5394 → 5419`）和 `in_flight`（`358 → 383`）持续递增，而 `flips`/`retires` 纹丝不动——`NativeLegacyDisplay.cpp` 走 `!nativeFull` 路径（`directToBoot()` + `copy=1`）后把 `transferred` 永久卡死在 `true`（`copy=1` 未完成 `retireSwap`，`finishTransfer()` 提前返回或 `gpuWrote` 未清标志），导致后续所有 swap 均被 `if (transferred) { stat(2); return; }` 拦截、画面永久停在壁纸。
     - **⚠ 修复前不要再设 `kern.unixnu_dpu_layers=2/3`**。需修 `NativeLegacyDisplay.cpp`：（1）`validateSwap()` 拒绝不支持的单层非全屏 `128×128` 小 surface 或正确按层合成；（2）`finishTransfer()` 在 `retireSwap()` 返回 `false` 时及 `!nativeFull` 失败路径不得遗留 `transferred = true`。
+  - **第八轮（2026-12-13 20:50）：B 档位 3（`kern.unixnu_wifi_sleep_off=3`，MHI M3 + D3hot + `PME_Turn_Off` PCIe L2 + `PERST#`）实机失败——进入 L2 成功，但唤醒链路重训失败（Wi-Fi 睡死）**：
+    - 先将 `dpu_layers` 还原为 `1` 并 `kill -9 WindowServer`，桌面画面恢复正常（`dpu_layers=1` 解卡有效）；随后在 WFI 休眠下测试 `wifi_sleep_off=3`，合盖休眠再开盖：
+    - 平板实拍终端读数：
+      - `[sleep] stage=2 sleeps=0 lid=0 pwr=0 will=1 woke=1`；
+      - `[wifi sleep] en=3 off=1 on=0 already_off=0 now_off=0`；
+      - **`[wifi sleep link] m3=1 m3_last=1 l2=1 l2_unseen=0 back=0 lost=1 park_to=0 ltssm=0x15`**；
+      - `[wifi aspm] rdy=1 sup=1 en=1 rc_cap=0x536c23 ep_cap=0x424c23 ctl=0xa0002`。
+    - 结论：进入侧全部成功（MHI M3 `m3=1`、线程停放 `park_to=0`、`PME_Turn_Off` 成功进入 `L2_IDLE (0x15)` 且 `l2_unseen=0`），但唤醒侧仅清 `PME_TURNOFF` + 释放 `PERST#` + 重开 `LTSSM_EN` 无法让 SM8550 DWC PCIe0/QMP PHY 退出 L2 重建链路（`back=0 lost=1`），随后安全机制按设计保持无线线程停放、无 panic、桌面正常可用。
+    - 日常/省电先用已实机通过的 **档位 2（`kern.unixnu_wifi_sleep_off=2`，MHI M3）**；修复档位 3 需对照 `pcie-qcom.c` / `cnss2` 补齐 SM8550 PCIe0 退出 L2 的核心/PHY 复位或重初始化序列。
   - **新记录问题（2026-12-13，已定位为键盘壳侧，非驱动问题）**：用户报告键盘壳数字键 `5` 间歇性失灵、重吸后恢复。19:21 趁失灵现场实测连按 5 次 `5` 键前后 `ShengTouchpadTiming` 对比：`kbd_rep` 保持 `130 → 130 (+0)`、`other +28 == 2 × cmds(+14)`、`i2c_fail=0`、`inputEnabled=1`，确认键盘壳 MCU/硬件未向平板发任何 Report `0x05` 帧，**100% 排除 macOS 与驱动问题**。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
