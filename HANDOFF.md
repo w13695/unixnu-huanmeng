@@ -101,6 +101,23 @@
           - 在此之前：3269 s 出现 `PMRD: assertionsUser 0x40->0x0`（用户不再活动），3278–3280 s 连续出现 `PMRD: power event 14`（屏幕休眠）。屏幕一关，`armcpu-psci-idle=4` 就把 `parked_mask` 里的大核在空闲时送进 PSCI CPU_SUSPEND 断电，但 XNU 仍把它们当作在运行，stackshot 的跨核调用等不到它们。
           - **四项新功能都不在这条路径上**：调用栈全在 XNU 的 stackshot/调试器代码里，D 模式 2 的计数代码不在栈上。这是已有的 ArmCpu 模式 4 与 stackshot 之间的问题，cd88cf5-safe 用的是同样的参数。这次正好撞上，大概是 `kill -9 WindowServer` 之后有进程去抓 stackshot。
           - 规避：之后测试前先 `sysctl -w kern.unixnu_psci_idle=0`（运行时开关）关掉熄屏驻留，或者测试时保持亮屏。根治需要另外修 ArmCpu：要么驻留的核能响应调试器的跨核调用，要么在 stackshot 前把它们唤醒。
+          - **ArmCpu 修复（2026-12-13，Not run on hardware）**：worktree `ArmCpu-pr-parked-debugger-xcall`，分支 `fix/parked-debugger-xcall`，提交 `d5a0c9d`，基于本地 `404cf28`。未推送，未并入本地 `main`，没有构建镜像。
+            - 原因（读 XNU 源码 `model_dep.c`、`cpu_common.c`、`arm64/cpu.c`）：
+              - `DebuggerXCallEnter` 先给每个它认为在运行的核发 IPI，全部发完才开始等 `debug_ack_timeout`：240000 tick，按 19.2 MHz 是 12.5 ms。
+              - 驻留在 PSCI 断电里的核，在 XNU 看来仍在运行（处理器状态是 IDLE，不算离线）。它要先由 hypervisor 和固件上电，再走内核的复位路径，才能接到 IPI。长时间驻留后，这一步超过了 12.5 ms，3–7 号核都没有应答。
+              - IPI 本身没有丢：`cpu_signal` 返回成功；超时时，这些核的 `cpu_signal` 里 `SIGPdebug` 还挂着；亮屏解除驻留时，也是靠同样的 IPI（`SIGPnop`）把这些核叫醒的。
+              - 唤醒到底要多久，没有实测过。
+            - 改动：
+              - `signalCPU` 读 `mp_kdp_trap`。调试器会合期间，先一次性唤醒所有处于断电的核，等它们都退出断电再发 IPI：最多等 20 ms，每 2 ms 重发一次唤醒。
+              - `psciIdleEnter` 在会合期间不进断电。置 `in_flight` 之后再查一次，防止发送方看过之后又有核进了断电。
+              - `[cpu psci]` 行末尾加 `| dbg wake= to= skip= most_us=`：唤醒的核数、20 ms 内没回来的核数、因会合没进断电的次数、最长等待（微秒）。`sheng_power_probe.sh` 的解析不受影响。
+            - 验证：
+              - `check-psci-idle-host.py`：C 和 C++ 各 256 项 PASS。其中的会合模型：不先唤醒时，3–7 号核超时；先唤醒后，全部应答；丢一次唤醒也能补上。
+              - `check-sleep-host.py`（1053 项）、`check-mmio-access.py`：PASS。
+              - `check-board-compile.py` 没跑：外置盘拔了，构建树不在。替代检查：把新增的函数原样抽出，按 xnu-12377.121.6 的接口声明，在 arm64e 下用 `-Wall -Wextra -Werror` 编译通过。`mp_kdp_trap` 是 `model_dep.c` 里的非 static 全局，arm64 头文件里没有与之冲突的声明。
+            - 查重：`git fetch --all` 后，`git log --all -S mp_kdp_trap` 和 `-S DebuggerXCall` 只找到本提交；`gh search prs --owner UniXNU` 查 `stackshot`、`debugger synch`，`--repo UniXNU/ArmCpu` 查 `psci`。查过，没有。
+            - 上机要看的：熄屏驻留后跑一次 `sudo spindump`，或等系统自己抓 stackshot。应当不复位，`[cpu psci]` 的 `dbg wake` 增加、`to=0`；`most_us` 就是实测的唤醒时间。
+            - 提 PR 前要在 `origin/main`（已含 PR #9）上重做：本地 `404cf28` 还带着模式 5 和深睡等待，上游没有。
   - **新记录问题（2026-12-13，未定位）**：用户报告键盘壳数字键 `5` 存在间歇性失灵，重吸键盘壳后恢复。已记录于 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)（已核查 `KeyboardProbe.cpp` 对 Report `0x05` 透传不做单键过滤，待下次复现时重吸前先抓现场取证）。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
