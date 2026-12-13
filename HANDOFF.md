@@ -137,7 +137,15 @@
     - 核对本机 `uefi-sheng` 启动时使用的 N81A 双 DSI DSC 面板配置，定位到与 `ShengPanelPower.h`（取自主线 `panel-novatek-nt36532e.c`）的关键差异：UEFI 初始化在 `0x90 0x03` 之后通过面板 DSC 寄存器 `0x91`（16 B）与 `0x92`（2 B）直接下发压缩参数（而非只发标准 MIPI `0x0A` PPS，且 `first_line_bpg_offset` / `pic_width` 分片及页 `0x27` 寄存器 `0xd1` 亦存在差异）。待按实机面板 DSC 序列修正后复测。
   - **第六轮（2026-12-13 19:29）：Wave C C3 / TODO-3.1a 簇级 PSCI 深睡（`kern.unixnu_panel_bias_sleep=0 kern.unixnu_sleep_psci=1090519108`［`0x41000044`］）实机失败——合盖休眠后睡死唤不醒**：
     - `fastboot devices` 为空、ping 不通，开盖及短按电源键均无法唤醒（因深睡期间关闭了 Gunyah 看门狗，只能长按电源键强重启）。
-    - **⚠ 修复前不要再测 `0x41000044` 与系统级 `0x4100c344`**（未满足计划第 5.1 节前提门槛）。下次开机后先读 `kern.unixnu_prev_log` 看是否有残余休眠日志，再排查 `ArmCpu` `sleepBootWait` 主核 `CPU_SUSPEND` 断电唤醒路径（TLMM 中断在簇断电后是否能经 PDC 路由到 GIC、或 `start_cpu → initCPU(!boot)` 复位恢复路径卡死）。
+    - 重启后解码 `kern.unixnu_prev_log`（`4,395,008 B`，`uptime=1433s`）：`msgbuf` 停在 `2629.704 s` `PMRD: tellChangeDown ON_STATE->SLEEP_STATE (Clamshell Sleep)` → `2631.606 s`，无 panic、无任何唤醒日志，证实卡死发生在 `ml_arm_sleep()` / `CPU_SUSPEND(0x41000044)` 内部或复位路径。
+    - **⚠ 修复前不要再测 `0x41000044` 与系统级 `0x4100c344`**（未满足计划第 5.1 节前提门槛）。待排查 `ArmCpu` `sleepBootWait` 主核 `CPU_SUSPEND` 断电唤醒路径（TLMM 中断在簇断电后是否能经 PDC 路由到 GIC、或 `start_cpu → initCPU(!boot)` 复位恢复路径卡死）。
+  - **第七轮（2026-12-13 19:36）：D（2 层 DPU 合成前提验证 `kern.unixnu_psci_idle=0 kern.unixnu_dpu_layers=2` + `kill -9 WindowServer`）实机失败——重登后画面永久卡死在壁纸**：
+    - `IOMFBNumLayers = {MaxNumLayers=2}` 已生效，后台会话已正常登录（`WindowServer PID 873`、`Finder`、`Dock`、`Steam` 均在跑），无内核 panic。
+    - SSH 读取 `[dpu layers]`、`[swap stats]` 与 `ioreg` 定位根因：
+      - `[dpu layers] mode=2 two_layer_swaps=0`（未收到同时带 `surfaces[1]` 的双层请求）；
+      - 但 `IOMFB Debug Info` 的 `Last Swap Layers Array` 显示，开启 `MaxNumLayers=2` 后 WindowServer 往 Layer 0 提交了 **`128×128` BGRA 非全屏小 surface**（`Surface ID=22, 65536 B`，`surfaces[1..3]=0`）；
+      - `[swap stats]` 停在 `flips=5081`, `blank=1`, `copy=1`, `retires=5082`, `to_boot=2`，之后 30 s 内 `validated`（`5394 → 5419`）和 `in_flight`（`358 → 383`）持续递增，而 `flips`/`retires` 纹丝不动——`NativeLegacyDisplay.cpp` 走 `!nativeFull` 路径（`directToBoot()` + `copy=1`）后把 `transferred` 永久卡死在 `true`（`copy=1` 未完成 `retireSwap`，`finishTransfer()` 提前返回或 `gpuWrote` 未清标志），导致后续所有 swap 均被 `if (transferred) { stat(2); return; }` 拦截、画面永久停在壁纸。
+    - **⚠ 修复前不要再设 `kern.unixnu_dpu_layers=2/3`**。需修 `NativeLegacyDisplay.cpp`：（1）`validateSwap()` 拒绝不支持的单层非全屏 `128×128` 小 surface 或正确按层合成；（2）`finishTransfer()` 在 `retireSwap()` 返回 `false` 时及 `!nativeFull` 失败路径不得遗留 `transferred = true`。
   - **新记录问题（2026-12-13，已定位为键盘壳侧，非驱动问题）**：用户报告键盘壳数字键 `5` 间歇性失灵、重吸后恢复。19:21 趁失灵现场实测连按 5 次 `5` 键前后 `ShengTouchpadTiming` 对比：`kbd_rep` 保持 `130 → 130 (+0)`、`other +28 == 2 × cmds(+14)`、`i2c_fail=0`、`inputEnabled=1`，确认键盘壳 MCU/硬件未向平板发任何 Report `0x05` 帧，**100% 排除 macOS 与驱动问题**。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
