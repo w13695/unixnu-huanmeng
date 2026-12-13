@@ -46,6 +46,20 @@
     - 触控 `st=4 err=0`；
     - `hw.memsize` 11.23 GB；
     - 新诊断行在开关关闭时不出现。
+  - **第一轮，用户执行 `kern.unixnu_sleep_system=2`、`kern.unixnu_dpu_layers=2` 后鼠标卡顿，根因已定位（A 的开盖 PDC 线引起中断风暴）**：
+    - `[sleep sys] awake_irq` 在醒着的状态下涨到 2800 万，实测约 **18.4 万次/秒**，`lidPdcIrq` 一直在被调用。
+    - 负载从开机后的约 28 升到 45–73，WindowServer 占 110%。CPU 被中断吃掉，所以鼠标卡顿。
+    - D 不是原因：`[dpu layers] two_layer_swaps=0`，送显 `latch>50ms=0`、`copied=0`，都正常。
+    - 处理函数醒着时会关掉 PDC pin 120 的使能位（PDC 版本 `0x30000` 走 bank 位），但中断还是不停。两种可能：
+      - 这个 SPI 并不只受这个使能位控制；
+      - 或者写进去没有生效。
+      - 要读回 PDC 的 bank、cfg 寄存器和 GPIO 171 的电平才能区分。
+    - `armcpu_spi_attach` 挂上就不能撤，所以把 sysctl 改回 0 也停不下来，只能重启。
+    - **在修好之前不要再设 bit 2。**
+    - 修法（待做）：
+      1. 醒着时一旦触发，用 `armcpu_spi_mask` 屏蔽这条线并计数；
+      2. 在 `[sleep sys]` 里记录 PDC bank/cfg 的读回值和开盖电平；
+      3. 查清这条线为什么一直有电平，再决定 PDC 开盖唤醒怎么接。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
