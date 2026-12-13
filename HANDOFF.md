@@ -118,7 +118,14 @@
             - 查重：`git fetch --all` 后，`git log --all -S mp_kdp_trap` 和 `-S DebuggerXCall` 只找到本提交；`gh search prs --owner UniXNU` 查 `stackshot`、`debugger synch`，`--repo UniXNU/ArmCpu` 查 `psci`。查过，没有。
             - 上机要看的：熄屏驻留后跑一次 `sudo spindump`，或等系统自己抓 stackshot。应当不复位，`[cpu psci]` 的 `dbg wake` 增加、`to=0`；`most_us` 就是实测的唤醒时间。
             - 提 PR 前要在 `origin/main`（已含 PR #9）上重做：本地 `404cf28` 还带着模式 5 和深睡等待，上游没有。
-  - **新记录问题（2026-12-13，未定位）**：用户报告键盘壳数字键 `5` 存在间歇性失灵，重吸键盘壳后恢复。已记录于 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)（已核查 `KeyboardProbe.cpp` 对 Report `0x05` 透传不做单键过滤，待下次复现时重吸前先抓现场取证）。
+  - **第四轮（2026-12-13 18:35）：DFPS v3（`kern.unixnu_psci_idle=0 kern.unixnu_disp_dfps=1`）实机失败，⚠ 修复前不要再开 `kern.unixnu_disp_dfps`**：
+    - 亮屏静止桌面执行 `disp_dfps=1` 后，初期无花屏，完成 7 轮 VSYNC 切换（`[disp dfps] enter=7 exit=7 irq=14`），随后出现 **`to=22`**（VSYNC 等待超时）且 `[direct scanout] latch>50ms` 从 `0` 涨至 **`30`**（`max=50173us`）；18:35:46 看门狗触发保护自动关闭 DFPS（`fault=1`，`mode=0`）。
+    - DFPS 切换后把显示引擎留在异常状态：`[disp intf] i1/i2 st=0x3`（正常为 `0x1`）、`[disp dsi0/1] st0=0x200b`（`CMD_BUSY | DMA_BUSY | VID_BUSY`，正常为 `0x2000`）。
+    - 随后 18:36:00 正常息屏/合盖进入 `executeEnterStandby()` 时，因 DSI0/1 卡在 `0x200b`，双路 **`DCS 0x28 (DISPLAY_OFF)` 连续 3 次全部超时**（每次 ~2.5 s，`[disp pm] dcs=20/3 to=3 err=-12584 dcs_us=2771234`），期间送显等唤醒 1.5 s 超时（`wait_awake timed out in state 1`）导致 `WindowServer` 重启（PID `176 → 2845`）。
+    - 唤醒后背光恢复（`[backlight bl_en] mask=0x3`）、`INTF` 帧计数继续递增，但**面板目视全黑（背光亮但无画面）**，且 `[disp pm]` 永久落入 **`fsm=4 (SHENG_DISP_STATE_FAULTED)`**，无法再通过合开盖恢复。
+    - 顺带暴露 `ShengDisplayStandby.cpp:642-647` 另一处 Bug：`executeEnterStandby()` 在发 `DCS 0x28` 前调用了 `vblankSuspend(st)`，但 `sendDualDsiDcsShort(0x28)` 失败提前 `return false` 时漏调 `vblankResume(st)`，导致 `[disp vblank]` 永久卡死在 `susp=1`（`irqs` 冻结）。
+    - 待修：（1）排查 SM8550 视频模式下动态改写 `DSI VID_CFG0 BIT(29)` / `INTF AVR` 导致 `st0=0x200b` / `intf st=0x3` 的硬件序列问题；（2）`executeEnterStandby()` 所有失败退出路径补齐 `vblankResume(st)` 与 DSI 恢复。
+  - **新记录问题（2026-12-13，未定位）**：用户报告键盘壳数字键 `5` 存在间歇性失灵，重吸键盘壳后恢复；18:23 复现一次并在 18:28 未拔壳自行恢复（SSH 查 `ShengTouchpadTiming` 与日志：`i2c failures=0`、`attached=1 after 1 attaches`、`auth=4`、无链路中断）。详见 [`docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md`](docs/issues/2026-12-13-keyboard-cover-key5-intermittent.md)。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
@@ -342,7 +349,7 @@
   - **修法（待做）**：
     1. 每档至少停留 3 s，只有 HID 输入时立即切回 120 Hz；"游戏渲染"判定加时间滞回；
     2. 只在 VBlank 中断之后的空档里同时改两路 INTF；`VID_CFG0` 只在打开 DFPS 模式时写一次。
-- **DFPS v3 修复（`UniXNU-sheng 1a151a5`，Not run on hardware）**：
+- **DFPS v3 修复（`UniXNU-sheng 1a151a5`，2026-12-13 在 `cd88cg2-safe` 实机验证失败，见 §0-cd88cg 第四轮；⚠ 修复前不要再开 `kern.unixnu_disp_dfps`）**：
   - **策略**（`sheng_disp_dfps_decide`）：
     - 退回 120 Hz 立即生效：HID 输入、熄屏、休眠、识别为游戏、AUTO 模式下出现新帧；
     - 进入 60 Hz 要求距上次切换至少 3 s；

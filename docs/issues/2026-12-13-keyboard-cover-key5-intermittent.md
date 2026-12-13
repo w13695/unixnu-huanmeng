@@ -7,6 +7,9 @@
 - 用户 2026-12-13 报告：小米原装磁吸键盘壳上的数字键 **`5`** 存在**间歇性失灵**现象（按下无响应）。
 - **临时恢复方法**：将键盘壳取下重新吸合后，`5` 键恢复正常。
 - 发生时环境：`cd88cg2-safe`（及近期日常使用期间）；在位 `ShengKeyboardCover` 正常枚举为 `VID 0x15d9 / PID 0x00a3`、`Transport = I2C`、`MaxInputReportSize = 9`、`HIDDefaultBehavior = Yes`。
+- **2026-12-13 18:23–18:28 补充观测**：
+  - 18:23 再次出现 `5` 键失灵；期间日志显示 18:21:47 曾有一次 `lid closed` → 367 ms 后 `lid open`（本轮开机 `sleeps=1`）。
+  - 18:28 未拔插键盘壳即自行恢复；SSH 读 `ShengTouchpadTiming` 显示本次开机全程 `i2c failures=0`、`last i2c error=0x0`、`attached=1 after 1 attaches`、`auth=4`、无链路中断或重连日志。说明并非主机 I2C 故障或 Pogo 断连，更偏向键盘壳内键轴/矩阵接触或壳内 MCU 扫描状态偶发异常（下次再复现时趁失灵瞬间由 SSH 实时比对 `native_keyboard_stats[7]` 低 8 位即可 100% 锁死）。
 
 ## 驱动代码核查（只读）
 
