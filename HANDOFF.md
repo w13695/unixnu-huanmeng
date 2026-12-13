@@ -95,7 +95,12 @@
         - 原因未查明，怀疑点：
           1. D 模式 2 的计数代码会解引用请求里第 1 层的 surface 指针，原来的代码从不碰第 1 层；
           2. WindowServer 重启后的休眠/唤醒。
-        - 下一步：再从内存启动一次，读 `kern.unixnu_prev_log`。
+        - **原因已查明（用户同意后再次从内存启动 cd88cg2，读 `sysctl -b kern.unixnu_prev_log`，用 `read-sheng-log.py --prev` 解码，符号用同一个 `kernel.macho` 解析，没有滑动）**：
+          - panic 文本：`DebuggerXCallEnter>Debugger synch pending on cpu 3/4/5/6/7 @model_dep.c:1248`，此时内核已运行约 3281 s。
+          - 调用栈：用户态系统调用 → `stack_snapshot_with_config` → `kern_stack_snapshot_internal` → `stackshot_trap` → `DebuggerTrapWithState` → `kdp_trap` → `handle_debugger_trap` → `DebuggerXCallEnter`。即某个用户进程（spindump、tailspin 一类）要抓 stackshot，CPU 3–7 没有响应调试器的跨核调用，于是 panic。
+          - 在此之前：3269 s 出现 `PMRD: assertionsUser 0x40->0x0`（用户不再活动），3278–3280 s 连续出现 `PMRD: power event 14`（屏幕休眠）。屏幕一关，`armcpu-psci-idle=4` 就把 `parked_mask` 里的大核在空闲时送进 PSCI CPU_SUSPEND 断电，但 XNU 仍把它们当作在运行，stackshot 的跨核调用等不到它们。
+          - **四项新功能都不在这条路径上**：调用栈全在 XNU 的 stackshot/调试器代码里，D 模式 2 的计数代码不在栈上。这是已有的 ArmCpu 模式 4 与 stackshot 之间的问题，cd88cf5-safe 用的是同样的参数。这次正好撞上，大概是 `kill -9 WindowServer` 之后有进程去抓 stackshot。
+          - 规避：之后测试前先 `sysctl -w kern.unixnu_psci_idle=0`（运行时开关）关掉熄屏驻留，或者测试时保持亮屏。根治需要另外修 ArmCpu：要么驻留的核能响应调试器的跨核调用，要么在 stackshot 前把它们唤醒。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
