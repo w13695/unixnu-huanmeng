@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-13
+更新时间：2026-12-14
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：cd88cg3-safe 实机通过偏压休眠与 spindump 驻留唤醒；遗留 2 项问题已修复并构建 cd88cg4-safe（Not run on hardware）（2026-12-13）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：cd88cg4-safe 实机通过 PSCI 簇级深睡/Wi-Fi MHI M3/2 层触屏修复并定位 0x4100c344 MMCX 根因；已构建 cd88cg5-safe（Not run on hardware）（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -189,6 +189,31 @@
       - `check-kernel-archive-flags.py` OK；符号与字串核验确认 `pcieHostTeardown`、`NativeLegacyDisplay::flipTopOnly` 及新 L2 诊断串均已编入内核；
       - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg4-safe-12g.img`（`210,919,424 B`，SHA-256 `3e42fda566b8aa64e954ddf9f7c54ebcdb76e930fd6f8bd9168d01cd6628971f`；payload SHA-256 `90b05dcb54d45274a4fd54bbf4681e147f6cef7305ab12c022922fda1f187146`），启动参数 `985` 字符（≤ 1000 B），NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`；溯源 `UniXNU/out/provenance/cd88cg4-safe-12g-images.json`；OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
       - **推荐上机验证顺序**（获用户当次同意后 `fastboot boot`）：(1) 基线回归（顺查电量图标与 `kern.unixnu_charger_diag`）+ 熄屏 `spindump` 验 `dbg to=0`；(2) `kern.unixnu_dpu_layers=3`（直接验证硬件 2 层 DMA0/DMA1 光标渲染 + 触屏隐藏光标不黑屏！也可先看 `=2` 计数）；(3) `kern.unixnu_wifi_sleep_off=3` 验退 L2 恢复联网（若失败直接看 `wifi_log` 里的完整 `lt/dbi/d0/d1/pl/ph/pr/p`）；(4) **先断开所有 SSH 会话（确保 `NetworkClientActive=0`）**，在平板本机终端测单核 PSCI 深睡 `kern.unixnu_sleep_psci=1073741828`（`0x40000004`）+ `sleep 2 && pmset sleepnow`，确认 `sleeps=1, pd=1` 后再测簇级 `1090519108`（`0x41000044`）；保持 `kern.unixnu_disp_dfps=0`。
+  - **`cd88cg4-safe` 实机验证结果（2026-12-13 ~ 2026-12-14，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+    - **基线 + 33W PD 快充 + 菜单栏电量图标 PASS**：`hw.memsize=11232112640`，全部新开关默认值正确；菜单栏电量图标恢复正常（前次消失确认为 `kill -9 WindowServer` 引起 `ControlCenter` 异常）；`kern.unixnu_charger_diag` 实测 `battery st=4 pct=47`、`charger w=33`、`charger-pumps ok=1/1`。
+    - **`ArmCpu @ 3037d09`（50 ms 预唤醒上限）熄屏 `spindump` PASS，零 panic**：`pmset displaysleepnow; sleep 6; spindump -noTarget 1` 正常返回 `SPINDUMP_RC=0`，`[cpu psci] mode=4 att=70 pd=70 | pd_cpu=0/0/0/14/14/14/14/14 | dbg wake=133 to=92 skip=4862 most_us=48811`（`to` 从 `289` 降至 `92`，偶尔尾部触及 ~48.8 ms，零崩溃）。
+    - **2 层 DPU（`kern.unixnu_dpu_layers=3` + `killall -9 WindowServer`）触屏黑屏修复 PASS，普通小光标与偶发闪烁待定位**：
+      - 触屏操作不再黑屏（`blank=6` 与 `slp=7 wk=7` 对齐，`"Current Display"` 保持在 `layer0`）；
+      - 普通小光标仍未渲染（大幅度抖动放大后的软件光标可见）、屏幕偶发轻闪、`[dpu layers] mode=3 two_layer_swaps=0`；过滤 `WindowServer` 日志证实 120 Hz 报 `display 1 swap_end returned error e00002c2` 与 `Cursor disabled: failed set_cursor_surface`。反汇编 `IOMobileGraphicsFamily` 确认无独立 cursor selector，`set_cursor_surface` 仍走 `swap_submit → swap_queue → validateSwap()`，由 `cd88cg5` 实时导出 `[swap rejected]` 抓取精确字段。
+    - **TODO-3.2 Wi-Fi 休眠（档位 2 PASS；档位 3 根因明确）**：
+      - **档位 2（`kern.unixnu_wifi_sleep_off=2`，射频关 + WMI WoW + MHI M3 + ASPM L1，无 L2/`PERST#`）实机完全 PASS**：`[sleep] sleeps=1 lid=1 will=1 woke=1`、`[wifi sleep] en=2 off=1 on=1 already_off=0 now_off=0`、`[wifi sleep link] m3=1 m3_last=1 l2=0 lost=0`、`[wifi aspm] en=1`，唤醒后短暂重连即恢复 Wi-Fi 与 SSH；
+      - **档位 3（`kern.unixnu_wifi_sleep_off=3`，+ PCIe L2 + `PERST#` + QMP PHY/REFCLK 掉电）仍退出 L2 失败（`back=0 lost=1`）**：新日志捕获完整主机侧状态 `wifi: PCIe L2 exit fail lt=00 dbi=11317cb d0=ed1700 d1=8200000 pl=100 ph=0 pr=3 p=2`（DBI 正常、QMP PHY 2 次轮询即锁相、PIPE 时钟已解挂、`PERST#` 已高、`LTSSM_EN` 已置位，停在 `DETECT_QUIET`）。对照主线 Linux `ath12k` 与 `pcie-qcom.c`：保持 `WLAN_EN` 拉高停在 MHI M3 时拉低 `PERST#` 会令 WCN7850 PCIe EP PHY 无法重训，主线仅采用 MHI M3 + ASPM L1（档位 2）或整芯片 D3cold（切 `WLAN_EN` 并重载固件）。
+    - **TODO-3.1a / 3.1b PSCI 深睡 2×2 矩阵实机结果（已断开 SSH 确保 `NetworkClientActive=0`）**：
+      - **单核 `0x40000004`（`1073741828`）实机完全 PASS**：`[sleep psci] state=0x40000004 att=1 pd=1 inl=0 err=0 rc=0 tick_refused=0 src=613 wdt_off=1 wdt_on=1 wdt_rc=0`；
+      - **簇级 `0x41000044`（`1090519108`）实机完全 PASS**：`[sleep psci] state=0x41000044 att=2 pd=2 inl=0 err=0 rc=0 src=240 wdt_off=2 wdt_on=2 wdt_rc=0`（`lid=4`、`[disp pm] err=0 wk_ms=143`）；
+      - **簇级 `0x41000044` + `kern.unixnu_sleep_system=3`（RPMh TCS 3..6 + PDC 120）实机完全 PASS**：`[sleep psci] att=3 pd=3 err=0 src=240`、`[sleep sys] en=3 sets=1 cleared=1 votes=6 pdc=0x30000 lid_armed=1 err=0 awake_irq=1`、`[sleep sys pdc] off_bank=0x0 off_cfg=0x4 masked=1`；
+      - **系统级 `0x4100c344`（`1090569028`）+ `sleep_system=3`（含 `mmcx.lvl` 降票）**：实机唤醒后黑屏，但解码 `kern.unixnu_prev_log` 证实**并未睡死**——内核在 `IOCPUSleepKernel` 休眠 56.5 s 后由开盖干净唤醒（`woke by lid (intid 240) after 56495 ms; sleeps 7, cpu_off failures 0, phase 5`），全部 8 核、`QcomIris` 4K HEVC（860 帧）、蓝牙、键盘壳与触控全部存活 2 分钟以上，**唯独显示黑屏**——因 `ShengSleepSystem` 在 RPMh 休眠集里拉低了共享电源轨 `mmcx.lvl`，使 `disp-standby=3` 保持供电且不做冷重初始化的 `DISP_CC_MDSS_CORE_GDSC` / MDSS 掉电丢状态；
+      - **系统级 `0x4100c344` + `sleep_system=2`（仅 PDC、无 RPMh 休眠集）**：进入 `CPU_SUSPEND(0x4100c344)` 后硬件自动复位进 fastboot（解码 `kern.unixnu_prev_log` 停在睡眠入口、无 panic 刷盘），证实 `0x4100c344` **必须携带 RPMh 休眠集（bit 0）**。
+  - **三轮定向修复与实时诊断补强，构建 `cd88cg5-safe`（2026-12-14，全部本地提交未推送，Not run on hardware）**：
+    - 查重：`gh search prs --owner UniXNU` 查 `mmcx` / `IOMFBNumLayers` / `ShengSleepSystem`，查过，没有。
+    1. **TODO-3.1b `0x4100c344` 系统级深睡拆分 `MMCX` 降票为独立 opt-in 位**（`UniXNU-sheng @ 4907efb`，`ShengSleepSystem.{h,cpp}` / `tests/sheng_sleep_system_host.c` / `scripts/check-sleep-system-host.py`）：新增 `SHENG_SLEEP_SYS_MMCX = 8u`（`SHENG_SLEEP_SYS_ALL = 15u`，须与 bit 0 `SHENG_SLEEP_SYS_RPMH` 同开）与 `sheng_sleep_system_want_mmcx()`，将 `VideoProbe` 的 `mxc.lvl`/`mmcx.lvl`/`MM1` 降票移出 `SHENG_SLEEP_SYS_RPMH`，使 `kern.unixnu_sleep_system=3` 仅降 DDR/LLCC 内存 BCM 并武装 PDC 120、保持 `MMCX` 供电以供 `disp-standby=3` 下的 MDSS/DPU 亮屏恢复。主机测试 `check-sleep-system-host.py`（224 项 + 接线）PASS，`-Werror --data` 编译 OK（`ShengSleepSystem.cpp` `__DATA` `44 B`，`+0 B`）。
+    2. **实时 `[swap rejected]`（支持 Layer 1..3 矩形/类名回退）与 `[backlight]` 导出至 `kern.unixnu_disp_diag`**（`UniXNU-sheng @ 452b58a`，`LegacyDisplayProbe.cpp` / `BootDiagExport.c`）：`recordRejectedSwap()` 在 `surfaces[0]` 为空时回退取首个非空层（1..3）的源/目标矩形（`+16 * layer`）与类名；`unixnu_disp_diag()` 以 `BL_DC_STR`（`__DATA_CONST`）实时输出 `[swap rejected]`、`[swap rejected 2]`（当 `rejected_count > 0`）与 `[backlight]`（`st/req/lvl/a/b/xerr/irq/last/mode/to/done`），同步更新 `unixnu_sleep_system` 描述字符串。回归测试 `check-wifi-sleep-link-host.py`（51 项）、`check-wifi-link-host.py`、`check-display-standby-host.py`（520×2 项）、`check-boot-log-host.py` PASS；`-Werror --data` 编译 OK（`LegacyDisplayProbe.cpp` `9888 B`、`BootDiagExport.c` `4308 B`，均为 `+0 B`）。
+    - **内核与镜像离线审计（ALL PASS，Not run on hardware）**：
+      - 内核：`kernel.macho` SHA-256 `e9c490a23aff6b982285aaff705a479decf26b95f6dc1f9cd86a898ebf02fd23`；
+      - `kernel-segment-slack.py`：`__TEXT` `1939040 / 1945600 (+6560 B)`，`__DATA` `2637640 / 2637824 (+184 B)`（+0 B）；
+      - `check-kernel-archive-flags.py` OK；`strings -` 确认 `[swap rejected]`、`[swap rejected 2]`、`[backlight] st=%d` 与 `8=also drop mmcx/mxc/MM1` 均已编入 `__DATA_CONST`；
+      - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg5-safe-12g.img`（`210,919,424 B`，SHA-256 `bb6778091bfe632a80afe836cc3e725f6f0bb7e9b46bce51d3bc314674123d48`；payload SHA-256 `2df7dadc9739cdca943df15d37f7d72b488005deefea33af4af7d07dd4196207`），启动参数 `985` 字符（≤ 1000 B），NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`；溯源 `UniXNU/out/provenance/cd88cg5-safe-12g-images.json`；OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
+      - **推荐上机验证顺序**（获用户当次同意后 `fastboot boot`）：(1) 先断开全部 SSH，在平板本机终端测 **`0x4100c344` 系统级深睡（`kern.unixnu_sleep_psci=1090569028`）+ `kern.unixnu_sleep_system=3`（不降 MMCX）+ `kern.unixnu_wifi_sleep_off=2`（MHI M3）**，合盖休眠 ≥10 s 后开盖，验证亮屏唤醒 + Wi-Fi 恢复，并读 `[sleep psci]`、`[sleep sys]`、`[disp pm]`、`[backlight]`；(2) 测 **`kern.unixnu_dpu_layers=3` + `sudo killall -9 WindowServer`**，立即读 `sysctl -n kern.unixnu_disp_diag | grep -E '^\[swap rejected|^\[dpu layers'` 抓下 `set_cursor_surface` 被拒请求的精确字段用于根治 2 层光标；**继续保持 `kern.unixnu_disp_dfps=0`**。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
@@ -198,9 +223,10 @@
 - **A. TODO-3.1 第二阶段：RPMh 休眠/唤醒集 + PDC 唤醒**
   - worktree `UniXNU-sheng-feat-sleep-system`，分支 `feat/sleep-system-rpmh-pdc`：`9277577`、`9b75e80`、`2f1dea8`。
   - `kern.unixnu_sleep_system` 各位的含义：
-    - 1：把 apps 投票写进 RSC DRV2 的休眠集（TCS 3–4）和唤醒集（TCS 5–6）。休眠集把 CpuFreqProbe 的 SH0/MC0/ACV（它投过票之后）、VideoProbe 的 MMCX/MXC/MM1 降到 0；唤醒集放回睡前的值；醒后两个集都清空。
+    - 1：把 apps 内存投票写进 RSC DRV2 的休眠集（TCS 3–4）和唤醒集（TCS 5–6）。休眠集把 CpuFreqProbe 的 SH0/MC0/ACV（它投过票之后）降到 0；唤醒集放回睡前的值；醒后两个集都清空（`cd88cg5` 起 VideoProbe 的 MMCX/MXC/MM1 已拆分至 bit 8）。
     - 2：开盖经 PDC 唤醒。GPIO 171 → PDC pin 120 → SPI 635，高电平有效（开盖为高）。只在合盖入睡、而且 WakeOnClamshell 开着时才配置。SPI 635 在运行时用 `armcpu_spi_attach` 挂上，所以 ArmCpu 睡眠时会保留它，ArmCpu 那边不用改。
-    - 4：休眠集再加 `xo.lvl=0`，唤醒值 3（QcomDwc3 的投票）。
+    - 4：休眠集再加 `xo.lvl=0`，唤醒值 3（QcomDwc3 的投票；须与 1 同开）。
+    - 8：休眠集再加 VideoProbe 的 `mxc.lvl`/`mmcx.lvl`/`MM1` 降票（须与 1 同开；`cd88cg5` 拆分出来以免在 `disp-standby=3` 下拉塌 `MDSS_CORE_GDSC` 电源轨）。
   - 诊断行 `[sleep sys]`。新文件 `ShengSleepSystem.{h,cpp}`；`QcomRpmh.c` 新增 `qcom_rpmh_set_request`、`qcom_rpmh_invalidate`。
   - 这些投票只在系统级 PSCI（`kern.unixnu_sleep_psci=0x4100c344`）断电时才由 RSC 执行；只用 WFI 或簇级 `0x41000044` 时写进去没有影响。
   - SM8550 的 RSC 没有 CONTROL TCS，所以没写"下次唤醒时间"：系统级断电后，"定时唤醒"不保证会触发。
