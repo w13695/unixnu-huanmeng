@@ -26,9 +26,9 @@
   7. **`UniXNU/UniXNU-sheng#183`**（已 rebase 至最新 `upstream/main` 并更新至 `48e6ba4`，**`MERGEABLE` 且 `porting-record` CI 绿灯通过**）：已修复 `witheredAd` 留言指出的 `TouchProbe.cpp` 未定义符号（`nvt_touch_rebuild` → 上游 `nvt_touch_reset`）并在 PR 评论回复；合入 Wave B1 亮屏节能、WCN7850 ASPM L1、平台休眠关射频与 MHI M3（`0..2`，`NW_M3_BUSY` 缺省走 `weak_import` 回退）、硬件 DPU VBlank IRQ + 待机失败 `vblankResume` 修复、NT36532E 面板偏压冷断电与 DSC RC 寄存器（`0x91`/`0x92` + `0x0A` PPS）初始化、TDDI 唤醒固件重载、PSCI 深睡看门狗挂起与 PoC 刷写、UFS `ah8`/`readv` sysctl；全量 12 项主机套件、15 源文件真实 XNU `-Werror` 编译（含直接对照上游 `ShengNovatekTouch` 与新旧两版 `Ath12kWifi` 头文件）及 `porting-record.py check`（18 区域退出码 `0`）均通过。
   8. **`UniXNU/LLM-Docs#11`**（`docs/sheng-power-vblank-m3-sync` @ `9bb7f8c`）：同步更新中英双语 `TODO_TRACKER.md`，回填 2026-12-11 批次合入 SHA，并登记本批 7 个 PR 及负结果避坑记录。
 - **个人工作区仓库（`zus12873/unixnu-huanmeng`）**：`main`（含 `HANDOFF.md`、`docs/`、`scripts/`，已扫描零密钥/本机地址/策略文件）同步推送至 `origin/main`。
-- **明确未提上游（待实机验证或已证伪）**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、2 层 DPU 合成（含 `4a8607f` `CursorPlane` 与 `dc cvac` 清理）、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、macOS 27.3 Apps 列表修补（`e849098`，实机已通过、待后续统一提单）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
+- **明确未提上游（待实机验证或已证伪）**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、2 层 DPU 合成（含 `4a8607f` `CursorPlane`/`dc cvac` 与 `80235d7` Source Split）、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、macOS 27.3 Apps 列表修补（`e849098`，实机已通过、待后续统一提单）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg6-safe 实机验过 Apps 列表并定位 2 层光标与 `0x4100c344` 复位根因；已构建 cd88cg7-safe（含 `CursorPlane=1` + `dc cvac` 与 `mxc`/`mmcx`/`MM1` 拆分，Not run on hardware）（2026-12-14）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg7-safe 实机验过 `CursorPlane=1` 生效并定位 DPU Source Split 与 `sleep_system=3` 复位；已构建 cd88cg8-safe（含 DPU Source Split 修复 + `sleep_system=19` 待测，Not run on hardware）（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -277,6 +277,31 @@
       - **推荐 `cd88cg7-safe` 上机验证顺序**（获用户当次同意后 `fastboot boot`）：
         1. **2 层 DPU 硬件光标**：执行 `sudo sysctl -w kern.unixnu_dpu_layers=3 && sudo killall -9 WindowServer`，重新登录后检查普通小鼠标是否清晰可见、移动流畅且触屏隐藏光标不黑屏，同时核对 `ioreg -lw0 -c NativeLegacyDisplay | grep CursorPlane` 与 `sysctl -n kern.unixnu_disp_diag | grep -E '^\[dpu layers|^\[swap rejected'`（预期 `two_layer_swaps > 0`、`composed > 0`、`rej` 不再随光标暴涨）；
         2. **系统级 PSCI 深睡 `0x4100c344`（断 SSH、拔 USB、先测 `wifi_sleep_off=0` 单变量）**：在平板本机终端执行 `sudo sysctl -w kern.unixnu_sleep_psci=1090569028 kern.unixnu_sleep_system=3 kern.unixnu_wifi_sleep_off=0`（4 票：`SH0/MC0/ACV + mxc.lvl`，保 `mmcx.lvl` 与 `MM1`），合盖 ≥10 s 再开盖看是否亮屏干净唤醒且 `[sleep psci] pd>=1`、`[sleep sys] votes=4`；若仍进 fastboot，再测 `kern.unixnu_sleep_system=19`（5 票：`+ MM1`，仅保 `mmcx.lvl`）；一旦亮屏唤醒成功，再叠加 `kern.unixnu_wifi_sleep_off=2`（MHI M3）做联合验证；**继续保持 `kern.unixnu_disp_dfps=0`**。
+  - **`cd88cg7-safe` 实机验证结果（2026-12-14，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+    - **第 1 项（2 层 DPU `kern.unixnu_dpu_layers=3` + `killall -9 WindowServer`）— `CursorPlane=1` 实机生效，锁定 SM8550 DPU Source Split（`last=-2`）**：
+      - `ioreg` 确认 `"IOMFBNumLayers" = {"MaxNumLayers"=2}` 与 `"CursorPlane" = 1`；
+      - `[dpu layers]` 实时捕获 **`mode=3 two_layer_swaps=5573 src=128x128 dst=702,180 fmt=0x42475241 composed=0 without=5573 last=-2`**，证实 WindowServer 已正常提交双层 `st=3/0/0` 请求（Layer 0 = `3048×2032`、Layer 1 = `128×128` BGRA 光标，且坐标随触控板实时移动 `10,10 → 702,180`）；
+      - `last = -2`（`NATIVE_DPU_NO_SPLIT`）证明 `sheng` UEFI 启用了 SM8550 DPU 9.0 **`DPU_MIXER_SOURCESPLIT`**（配对混合器 `LM0`/`LM1` 同挂 `VIG0`+`VIG1`，且 `VIG1 OUT_XY.x = width / 2`）；原 `native_dpu_discover()` 拒收该拓扑导致全部 5573 帧双层 swap 被 `validateSwap()` 拒绝（背光亮但画面黑屏，动触控板后左上角光标消失，`WindowServer` 占 70% CPU / 99% GPU；切回 `kern.unixnu_dpu_layers=1 && killall -9 WindowServer` 立即恢复桌面）。
+    - **第 2 项（系统级 PSCI 深睡 `0x4100c344` + `sleep_system=3` + `wifi_sleep_off=0`，拔 USB、无 SSH）**：
+      - 下发 4 票（`SH0/MC0/ACV + mxc.lvl`，保 `mmcx.lvl` 与 `MM1`）后合盖直接黑屏复位进 fastboot；
+      - 与 `cd88cg4`（6 票成功休眠 56.5 s 唤醒）的差异现已收窄到最后 2 票（`MM1` 与 `mmcx.lvl`），下一轮直接测已内置的 **`kern.unixnu_sleep_system=19`**（5 票：`+ MM1`，仅保 `mmcx.lvl`）即可最终定性 `MM1` vs `mmcx.lvl`。
+    - **附：亮屏功耗只读采样（`sheng_power_probe.sh`，30 s，重登后启动突刺阶段）**：`killall -9 WindowServer` 重登后 2 分钟内全量自启（Steam `114.5%` + WindowServer `106.4%` + QQ `51.9%` + `duetexpertd 46%`，Load Avg `65`、`cpu7 93.9 °C`）实测均值 `10.73 W`（`7.96~11.81 W`，`L3=1805 MHz`、`mem_tier=2`、`bright_save=1`，电池 `pmset` 仍为默认 `sleep 0`）；待稳态桌面再采一次干净基准与 `bright_save=2` 对比。
+  - **五轮根因修复并构建 `cd88cg8-safe`（2026-12-14，全部本地提交未推送，Not run on hardware）**：
+    - **2 层 DPU SM8550 Source Split 混合器对支持**（`GopFramebuffer @ 80235d7`、`UniXNU @ 283ee56c`，`NativeDpuLayers.h` / `NativeLegacyDisplay.cpp` / `Test/test_dpu_layers.cpp`；对照 `ianchb/sm8550-mainline` `dpu_hw_ctl.c` / `dpu_hw_lm.c` / `dpu_9_0_sm8550.h` 与 `caihong` `PadDpuScanout.inc`）：
+      - `native_dpu_discover()` 识别配对 Source Split 混合器（两个 LM 同时携带 `VIG0`+`VIG1` 且 stage 一致），并检查 `VIG1 OUT_XY.x`（`0x6010`：`width / 2` 为共享配对坐标、`0` 为独立混合器坐标）；
+      - `native_dpu_top_plan()` 按 `pairCoords` 输出 `DMA1` 的 `out.x`（`[half, width)` 而非 `[0, half)`）；
+      - `native_dpu_top_writes()` 在 Source Split 模式下将活跃 `DMA0`/`DMA1` 的 stage 字段同步写入配对的两个 `CTL_LAYER` 寄存器；
+      - `dpuSetupLoad()` 传入 `VIG1 OUT_XY.x` 并一次性 `IOLog` 打印 `rc/split/pair/lm/st/ctl/fetch/vig1xy`。
+      - 主机验证：`check-dpu-layers.py`（117 checks 含 Source Split 跨中缝/右半屏/clear + 接线）、`check-scaled-swap.py`、`check-color-matrix.py`、`check-console-handoff.py`、`request-state.c` ALL PASS；`NativeLegacyDisplay.cpp` `-Wall -Wextra -Werror --data` 编译 OK（`__DATA` `6844 B`，`+0 B`）。
+    - **内核与镜像离线审计（ALL PASS，Not run on hardware）**：
+      - 内核：`kernel.macho` SHA-256 `a41dfcd00ddef1e666827162d43d3149033e251c20ce0f22ae54ffa718ca5535`（payload 封签拷贝 `795b3a40d81fc543b8dcaaf4ad486d385cb0b12119f5e395cabe1c4326c4133d`）；
+      - `kernel-segment-slack.py`：`__TEXT` `1939144 / 1945600 (+6456 B)`，`__DATA` `2637640 / 2637824 (+184 B)`（`+0 B`）；
+      - `check-kernel-archive-flags.py` OK；payload 内 `kernel.macho` 字符串核验命中 `CursorPlane`、`NativeLegacyDisplay: dpu setup rc=` 与 `16=also drop MM1`；
+      - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg8-safe-12g.img`（`210,919,424 B`，SHA-256 `06d8f8f91141272d3394dd8e46e5112257d4044d1b5c84af90f2c2ce93a34308`；payload SHA-256 `5ea59af782ac676ad16de3b38a4ed80d4d9f528d8ed53aa24fc00e261dd1d3d5`）；
+      - ADT 审计：`kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 4 条目齐全；启动参数 `985` 字符（≤ 1000 B）；NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`；溯源 `UniXNU/out/provenance/cd88cg8-safe-12g-images.json`；OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
+      - **推荐 `cd88cg8-safe` 上机验证顺序**（获用户当次同意后 `fastboot boot`）：
+        1. **2 层 DPU Source Split 硬件光标**：执行 `sudo sysctl -w kern.unixnu_dpu_layers=3 && sudo killall -9 WindowServer`，重登录后确认桌面正常显示、小光标在左半屏/跨中缝 `x=1524`/右半屏均清晰可见流畅、触屏隐藏光标不黑屏，并核对 `[dpu layers]`（预期 `composed > 0, last=0`）与内核 `dpu setup` 日志；
+        2. **系统级 PSCI 深睡 `0x4100c344` + `sleep_system=19`**（断 SSH、拔 USB）：平板本机终端执行 `sudo sysctl -w kern.unixnu_sleep_psci=1090569028 kern.unixnu_sleep_system=19 kern.unixnu_wifi_sleep_off=0`（5 票：`SH0/MC0/ACV + mxc.lvl + MM1`，仅保 `mmcx.lvl`），合盖 ≥10 s 再开盖最终定性 `MM1` vs `mmcx.lvl`；若亮屏唤醒则再叠加 `wifi_sleep_off=2` 联合验证；**继续保持 `kern.unixnu_disp_dfps=0`**。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
