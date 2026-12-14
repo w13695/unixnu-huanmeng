@@ -14,7 +14,7 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成：cd88cg4-safe 实机通过 PSCI 簇级深睡/Wi-Fi MHI M3/2 层触屏修复并定位 0x4100c344 MMCX 根因；已构建 cd88cg5-safe（Not run on hardware）（2026-12-14）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg4-safe 实机收口；已构建 cd88cg6-safe（含 MMCX 拆分、实时 `[swap rejected]` 与 Apps 列表 `AppPredictionClient` 修复，Not run on hardware）（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -214,6 +214,23 @@
       - `check-kernel-archive-flags.py` OK；`strings -` 确认 `[swap rejected]`、`[swap rejected 2]`、`[backlight] st=%d` 与 `8=also drop mmcx/mxc/MM1` 均已编入 `__DATA_CONST`；
       - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg5-safe-12g.img`（`210,919,424 B`，SHA-256 `bb6778091bfe632a80afe836cc3e725f6f0bb7e9b46bce51d3bc314674123d48`；payload SHA-256 `2df7dadc9739cdca943df15d37f7d72b488005deefea33af4af7d07dd4196207`），启动参数 `985` 字符（≤ 1000 B），NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`；溯源 `UniXNU/out/provenance/cd88cg5-safe-12g-images.json`；OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
       - **推荐上机验证顺序**（获用户当次同意后 `fastboot boot`）：(1) 先断开全部 SSH，在平板本机终端测 **`0x4100c344` 系统级深睡（`kern.unixnu_sleep_psci=1090569028`）+ `kern.unixnu_sleep_system=3`（不降 MMCX）+ `kern.unixnu_wifi_sleep_off=2`（MHI M3）**，合盖休眠 ≥10 s 后开盖，验证亮屏唤醒 + Wi-Fi 恢复，并读 `[sleep psci]`、`[sleep sys]`、`[disp pm]`、`[backlight]`；(2) 测 **`kern.unixnu_dpu_layers=3` + `sudo killall -9 WindowServer`**，立即读 `sysctl -n kern.unixnu_disp_diag | grep -E '^\[swap rejected|^\[dpu layers'` 抓下 `set_cursor_surface` 被拒请求的精确字段用于根治 2 层光标；**继续保持 `kern.unixnu_disp_dfps=0`**。
+  - **新问题定位与修复：macOS 27.3 应用列表（`Apps.app`）不显示用户新安装的 App 图标、但打应用名可以检索到 → `UniXNU-sheng @ e849098` & 构建 `cd88cg6-safe`（2026-12-14，Not run on hardware）**：
+    - **查重**：`gh search prs --owner UniXNU` 查 `AppDirectory` / `ATXApp` / `Apps.app` / `volume group` / `MNT_EXT_ROOT_DATA_VOL`，查过，没有。
+    - **实机取证与根因（On hardware 对照主机 macOS 27.2.1）**：
+      - macOS 27.3 下点击 `Apps.app` 经 `Dock` 触发 `com.apple.campo`（`/System/Applications/Siri AI.app`）渲染 `com.apple.spotlight.zkw.apps`（`SPUISAppBrowseSectionBuilder`），其应用目录由 **`duetexpertd` / `ATXAppDirectoryClient`** 提供；
+      - 平板实测 `ATXAppDisplayIdentifiers.allIdentifiers` 仅返回 **61 个系统应用、`non-apple = 0`**，`~/Library/DuetExpertCenter/UICaches/AppDirectory` 仅含 44 个 `/System/Applications` 苹果自带应用（全部第三方应用及 Safari 均缺失），而主机 macOS 27.2.1 返回 `271` 个（`non-apple = 202`）；
+      - 反汇编 `AppPredictionClient` 的 `+[ATXAppDisplayIdentifiers supportsAppWithRecord:]`（`block_invoke` + `block_invoke_2`）定位精确根因：白名单由 `NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSAllDomainsMask, YES)` 加 `"/System/Volumes/Preboot/Cryptexes/App/System/Applications"` 构成；`block_invoke_2` 对每条 `LSApplicationRecord.URL` 仅调用 **`URLByStandardizingPath`** 后做 `hasPrefix:` 匹配；
+      - 因 `macos-owner-volume-group.patch` 未开启 VFS 卷组（同 Issue #16 `appstoreagent` 根因），LaunchServices 将全部 `/Applications/` 与 `~/Applications/` 应用登记为 `/System/Volumes/Data/Applications/...` 与 `/System/Volumes/Data/Users/.../Applications/...`（且 Safari 因 `bindfs` 绑定 `/private/var/ngpu/preboot` 被登记为小写 `/System/Volumes/preboot/Cryptexes/App/...`）；`URLByStandardizingPath` 保留原样前缀导致 `supportsAppWithRecord:` 拒绝全部 14 个用户应用与 Safari（而按名字检索走 Spotlight 元数据索引 `mdfind`/`SPApplicationQuery`，本身支持 `/System/Volumes/Data/Applications/`，所以能搜到）；
+      - 实测平板 `F_GETPATH` / `fsgetpath` 与 `-[NSURL URLByResolvingSymlinksInPath]` 均能准确将上述路径还原为 `/Applications/...`、`/Users/.../Applications/...` 及规范大写 `/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app`，在全部 305 条 `LSApplicationRecord` 上模拟验证精确找回全部 13 个用户第三方应用 + Safari、`lost = 0`；且 `ATXAppDirectoryOrderingProvider._initCategories` 启动时自动调用 `_ensureCategoryConsistency` 增量补齐分类缓存。
+    - **修复（零内核重编、保留 APFS 封签/SIP/AMFI、`UniXNU-sheng @ e849098`，本地未推送）**：
+      - 在 `UniXNU-sheng/board.toml` `os_overrides."macos-27.3-26C5035r".payload.text_fixups` 追加第 4 条 4 字节签名文本修补：`"dyld_shared_cache_arm64e.11,7389ac4,cbce2794,7bd32294"`，将 `AppPredictionClient` `__50+[ATXAppDisplayIdentifiers supportsAppWithRecord:]_block_invoke_2 + 0x38`（`vm 0x1af789ac4`，`dyld_shared_cache_arm64e.11` 文件偏移 `0x7389ac4`）对 `objc_msgSend$URLByStandardizingPath`（`0x1b017d5f0`）的 `bl` 重定向至同一子缓存内共享同一 `_objc_msgSend`（`0x1b0000800`）的 `objc_msgSend$URLByResolvingSymlinksInPath` stub（`0x1b003e8b0`）。
+    - **主机验证与 `cd88cg6-safe` 离线审计（ALL PASS，Not run on hardware）**：
+      - `clang -arch arm64e` + `objdump -d` 核验 `cbce2794`（`bl +0x9f3b2c -> 0x1b017d5f0`）与 `7bd32294`（`bl +0x8b4dec -> 0x1b003e8b0`）；
+      - `UniXNU/tests/codesign/test_text_fixup.py --source ...ubc_subr.c`：**9/9 OK**；针对 `dyld_shared_cache_arm64e.11+0x7389ac4` 的真实 XNU `ubc_subr.c` 探针（4 KiB 驻留打补丁 + 4 KiB/16 KiB 懒/急重验 + 1 bit 篡改拒绝）：**ALL PASSED**；`UniXNU/scripts/check-unixnu.py`：**PASS**；
+      - 复用 `cd88cg5` `kernel.macho`（`e9c490a2…`，`__TEXT +6560 B`、`__DATA +184 B`），仅更新 payload/ADT 构建 **`cd88cg6-safe`**（同时包含 `cd88cg5` 全部修复与本项 Apps 列表修复）：
+        - 镜像：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg6-safe-12g.img`（`210,919,424 B`，SHA-256 `af86be166ef67bec7e26f9800c322fab56a9ab40c5416e2728b3d81265ead739`；payload SHA-256 `40fa99a50ca3add22009f5f6edcf479efd5bbc3b3d9daf2577e1bbfa5e2ba2d6`）；
+        - ADT 审计：`kernel.macho.adt`（`18564 -> 18620 B`，`+56 B`）中 `/chosen/text-fixups` 4 条目齐全并命中 `dyld_shared_cache_arm64e.11,7389ac4,cbce2794,7bd32294`；启动参数 `985` 字符（≤ 1000 B）；NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`；溯源 `UniXNU/out/provenance/cd88cg6-safe-12g-images.json`；OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
+      - **推荐 `cd88cg6-safe` 上机验证顺序**（获用户当次同意后 `fastboot boot`，一次涵盖本项与 `cd88cg5` 全部待测项）：(1) 登录后检查 `Apps.app` 应用列表是否出现所有已安装的第三方 App 与 Safari（同时查 `ioreg` `/chosen/text-fixups` 4 条目、内核日志 `dyld_shared_cache_arm64e.11+0x7389ac4 (4 bytes) applied` 及 `ATXAppDisplayIdentifiers.allIdentifiers` 非苹果计数）；(2) 断开全部 SSH，在平板本机终端测 `0x4100c344` + `sleep_system=3`（不降 MMCX）+ `wifi_sleep_off=2`；(3) 测 `dpu_layers=3` + `killall -9 WindowServer` 抓实时 `[swap rejected]` 字段。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
