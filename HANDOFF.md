@@ -14,6 +14,20 @@
 
 ## 当前状态与最近里程碑
 
+### 0-upstream-20261214. 最新实机验证成果全量推送至远端 GitHub 与最上游 PR（含 `#183` rebase/评审修复、`porting-record` CI 绿灯与 `LLM-Docs#11` 双语同步）（2026-12-14）
+
+- **经用户批准，已将 2026-12-11~14 全部已实机验证通过的通用改进推送至 `zus12873/*` fork 并向上游 `UniXNU/*` 创建/更新 8 个 PR（全部 `MERGEABLE`、零 AI 署名、无本机 12 GiB 专有项与未实测项）**：
+  1. **`UniXNU/ShengUfs#18`**（`perf/ufs-ah8-wbis-readv` @ `18eb148`）：UFS Auto-Hibern8 (`AHIT`) + Stage-1 WB-IS UTRL/独立 SMMU bank 修复 + 4 槽位流水读 `native_ufs_store_readv` 与运行时开关（ASan/UBSan 4/4 PASS、`NativeUfs.cpp` `-Werror` `rc=0`；实机 `ah8=1/15ms/0xc0f`、`1.23 GB/s`、2×512 MiB SHA-256 逐位一致）。
+  2. **`UniXNU/RamBlock#7`**（`perf/storage-4mib-pipelined-readv` @ `e073e06`）：4 MiB / 1024 段传输上限 + 多暂存区流水读（ASan/UBSan 5/5 PASS、`NativeRamBlock.cpp` `-Werror` `rc=0`）。
+  3. **`UniXNU/Ath12kWifi#20`**（`feat/mhi-m3-platform-sleep` @ `7a7ea62`）：平台休眠排队式 MHI M3 进出 `nw_wifi_m3_request` / `nw_wifi_m3_state`（免重载固件，`nw_wifi.c` `-Werror` `rc=0`；实机 `m3=1 m3_last=1` 自动恢复 `en0`）。
+  4. **`UniXNU/ArmCpu#10`**（`fix/parked-debugger-xcall-wake` @ `a46eb5f`，剔除 `mode=5`）：熄屏驻留核在 `DebuggerXCallEnter` 调试器会合前并行预唤醒（50 ms 上限；C/C++ 234 checks + sleep 1038 + MMIO + `ArmCpu.cpp` `-Werror` PASS；实机熄屏 `spindump` 零 panic）。
+  5. **`UniXNU/ArmCpu#11`**（`feat/psci-deep-sleep-wait` @ `6cbd162`，剔除 `mode=5`）：opt-in 主核 PSCI `CPU_SUSPEND` 深睡等待 + 按需堆分配上下文 + 运行时开关 + PoC 缓存刷写（sleep 1053 + psci 82×2 + MMIO + `ArmCpu.cpp` `-Werror` PASS；实机单核 `0x40000004` 与簇级 `0x41000044` 均干净唤醒）。
+  6. **`UniXNU/GopFramebuffer#16`**（`feat/hw-dpu-vblank-and-retire-fix` @ `33e1ccb`，剔除 2 层 DPU）：可选硬件 DPU VBlank IRQ (`gop-hw-vblank=0|1`) + `retireSwap()` 失败路径防 `transferred` 队列卡死修复（`check-scaled-swap`/`check-color-matrix`/`check-console-handoff`/`request-state` 全过，`NativeLegacyDisplay.cpp` `-Werror` `rc=0`）。
+  7. **`UniXNU/UniXNU-sheng#183`**（已 rebase 至最新 `upstream/main` 并更新至 `48e6ba4`，**`MERGEABLE` 且 `porting-record` CI 绿灯通过**）：已修复 `witheredAd` 留言指出的 `TouchProbe.cpp` 未定义符号（`nvt_touch_rebuild` → 上游 `nvt_touch_reset`）并在 PR 评论回复；合入 Wave B1 亮屏节能、WCN7850 ASPM L1、平台休眠关射频与 MHI M3（`0..2`，`NW_M3_BUSY` 缺省走 `weak_import` 回退）、硬件 DPU VBlank IRQ + 待机失败 `vblankResume` 修复、NT36532E 面板偏压冷断电与 DSC RC 寄存器（`0x91`/`0x92` + `0x0A` PPS）初始化、TDDI 唤醒固件重载、PSCI 深睡看门狗挂起与 PoC 刷写、UFS `ah8`/`readv` sysctl；全量 12 项主机套件、15 源文件真实 XNU `-Werror` 编译（含直接对照上游 `ShengNovatekTouch` 与新旧两版 `Ath12kWifi` 头文件）及 `porting-record.py check`（18 区域退出码 `0`）均通过。
+  8. **`UniXNU/LLM-Docs#11`**（`docs/sheng-power-vblank-m3-sync` @ `9bb7f8c`）：同步更新中英双语 `TODO_TRACKER.md`，回填 2026-12-11 批次合入 SHA，并登记本批 7 个 PR 及负结果避坑记录。
+- **个人工作区仓库（`zus12873/unixnu-huanmeng`）**：`main`（含 `HANDOFF.md`、`docs/`、`scripts/`，已扫描零密钥/本机地址/策略文件）同步推送至 `origin/main`。
+- **明确未提上游（待实机验证或已证伪）**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、2 层 DPU 合成、`ShengSleepSystem`（含 `4907efb` MMCX 拆分）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、macOS 27.3 Apps 列表修补（`e849098`）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
+
 ### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg4-safe 实机收口；已构建 cd88cg6-safe（含 MMCX 拆分、实时 `[swap rejected]` 与 Apps 列表 `AppPredictionClient` 修复，Not run on hardware）（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
