@@ -30,7 +30,7 @@
   - **已实机验通待提上游**：2 层 DPU Source Split 硬件光标合成完整链路（`GopFramebuffer @ 4a8607f` + `80235d7` + `0855bfc` + `a743855`，`UniXNU-sheng @ 23a738e` `Swap Queue` 非队头 `TAILQ_REMOVE`）、`ShengDisplayStandby` 去抖期 `gStandbyWaitNeeded` 修复（`UniXNU-sheng @ e3f6a2c`）、macOS 27.3 Apps 列表修补（`UniXNU-sheng @ e849098`），以及 `UniXNU/LLM-Docs` GPU/休眠进度同步；
   - **实验/已证伪/本机专有不提上游**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分，已证伪无 `mmcx.lvl` 进 `0x4100c344`）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg11-safe 实机验通 2 层 DPU 硬件光标，cd88cg12 打包默认启用四项验通功能并新增 `acd` 变体（2026-12-14）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg12-acd 实机验通 `gpu-acd=1` 与冷启动四项默认态并定位高负载冻结根因，已修复并构建 cd88cg13 双变体（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -398,9 +398,32 @@
       - **镜像 1（日常默认基线 `safe`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg12-safe-12g.img`（`210,919,424 B`，SHA-256 `3ba47afa6271c35f43ae7b1d509d66d9ecd81eabfd220038de0d655457558700`；payload SHA-256 `92ca196af47c63a92d00fd32f695786bac2db8b98b88808f7c52fb3d44dd1f5a`；启动参数 `985` 字符，与 `cd88cg11-safe-12g` 逐字节一致；溯源 `UniXNU/out/provenance/cd88cg12-safe-12g-images.json`）；
       - **镜像 2（含 Wave C C4 `gpu-acd=1` 试验变体 `acd`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg12-acd-12g.img`（`210,919,424 B`，SHA-256 `594aa4ed76794a89e981b732ec5ea50ce7f0f3634769a033bfbd6694c157a0e5`；payload SHA-256 `736a16911ad9875d4d24091994cb2980cfd3cc9ce7997c57b5f4f2b17068423d`；启动参数 `995` 字符，相对 `safe` 仅前缀新增 `gpu-acd=1`；溯源 `UniXNU/out/provenance/cd88cg12-acd-12g-images.json`）；
       - 公共离线审计：两变体 `kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 4 条目齐全（含 `dyld_shared_cache_arm64e.11,7389ac4,cbce2794,7bd32294`），NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`，OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
-    - **推荐 `cd88cg12` 上机验证与剩余未测项推进清单**（获用户当次同意后 `fastboot boot`）：
-      1. **冷启动默认态验收**：核对免重启 `WindowServer` 下 `kern.unixnu_dpu_layers=3`（登录页小光标直接可见且 `[dpu layers] composed == two_layer_swaps`）、`kern.unixnu_sleep_psci=1090519108`（`0x41000044`）、`kern.unixnu_wifi_sleep_off=2`、`kern.unixnu_panel_bias_sleep=1`；若启动 `acd` 变体，同步检查 `[gpu acd] ok=1` 及 GPU 负载/温控稳定性；
-      2. **三项休眠组合联合实测与拔电休眠功耗**：`0x41000044` + `wifi_sleep_off=2` + `panel_bias_sleep=1` 同时生效下合盖 ≥30 s 开盖（验证亮屏、触控与 Wi-Fi 自动恢复 + 对比 `0.73 W` WFI 休眠基线）；
+    - **`cd88cg12-acd` 实机验证结果（2026-12-14，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+      - **冷启动四项默认值 + Wave C C4 `gpu-acd=1` 均实机通过**：
+        - 免杀 `WindowServer` 冷启动自动生效：`kern.unixnu_dpu_layers=3`（`ioreg` `"MaxNumLayers"=2`、`"CursorPlane"=1`，冻结前完成 `1,269/1,269` 2 层硬件合成、`without=0`、`last=0`、`blank=0`、`to_boot=0`、`ovl=0`、`latch>50ms=0` 均值 `4.99 ms`）、`kern.unixnu_sleep_psci=1090519108`（`0x41000044`）、`kern.unixnu_wifi_sleep_off=2`、`kern.unixnu_panel_bias_sleep=1`；
+        - **`gpu-acd=1` 实机 PASS**：`[gpu acd] en=1 aoss=0 tries=1 ok=1`，23,334 次 GPU 提交全部正常退队（`[obs3 all]` `23113/23112 → 23335/23334`，`[gpu dcvs]` `changes=773 failed=0`，`[gpu ifpc]` `off=5997 ffail=0 irqto=0`），冻结与 GPU/ACD 无关。
+      - **应用启动高负载画面冻结的双根因实证（SSH 现场对比 + `kernelcache.decompressed` ARM64e 反汇编）**：
+        1. **`validated[8]` 8 槽溢出静默驱逐 `validated[0]`**：开机加载软件期间单帧 GPU 栅栏慢等 `790 ms`（`longest=790094us`）且并发排队深度触顶 `[swap stats] max_depth=8`；`addValidated()` 满 8 槽后执行 `validated[0]=request`，将已入队的 `layer1` 光标 `swapId=11175` 静默踢出校验表；随后插队至队头的紧急光标 `11176..11184`、`11186..11189` 正常退队，一旦 `11175` 浮到 `"Swap Queue"` 队头（`Swap Queue = (11175, 11185, 11190)`），`kickOnce()` 命中 `!isValidated(11175)` 计入 `no_head` 永久死锁（实测精确满足 `validated(11580) - flips(11577) = 3 == len(Swap Queue)`、`two_layer_swaps(1270) - composed(1269) = 1 == 11175`；5 分钟后二次轮询目击 1 次新紧急光标插队到 `11175` 之前并独立完成 `+1 flip/+1 retire`，退队再踢又撞上 `11175` 令 `no_head` `8931 → 8932`，直接实证队头死锁）；
+        2. **`validateSwap()` 在 `IOCommandGate` 外的并发无锁 TOCTOU 竞争**：反汇编 `IOMobileFramebufferLegacy::swap_queue`（`0xfffffe000ac2aa84..0xade0`）证实框架先在调用线程上执行 `validateSwap()`（vtable 槽 `417`、`0xd08`），之后才经 `IOCommandGate::runAction()` 进入 `swap_queue_finalize_gated`；WindowServer 渲染线程与光标线程并发提交时，原无锁 `for (i=0..7) if (!validated[i]) validated[i] = request` 会相互覆写槽位，且 `stat()`、`gPanelBlanked`、`dpuSetupLoad()` 均存在并发读写竞争。
+  - **十轮根因修复并构建 `cd88cg13-safe` + `cd88cg13-acd`（2026-12-14，全部本地提交未推送，Not run on hardware）**：
+    - **`validated[]` 扩至 64 槽位 + 无锁原子 CAS + 绝不驱逐活跃排队项**（`GopFramebuffer @ 2436f5d`、`UniXNU @ 0e796454`，`NativeLegacyDisplay.cpp` / `Test/{check-scaled-swap.py,check-dpu-layers.py}`）：
+      - 扩容 `kValidatedCap = 64`（移除成员初始化器以维持 IOKit 零分配与紧致构造器），以 `kValidatedBusy` 哨兵 + `__atomic_compare_exchange_n`（`ACQ_REL` / `RELEASE` / `ACQUIRE`）保护每槽指针与时间戳/traceId 元数据；
+      - `addValidated()` 满 64 槽时仅 CAS 回收超过 `10 s` 的陈旧僵尸项（两倍于 `swap_wait_gated` 5 s 取消超时），若 64 槽均为活跃 `<10 s` 项则返回 `false` 并由 `validateSwap()` 以 `reason=6` 拒收新帧，**彻底消除覆写 `validated[0]` 引发的 `no_head` 死锁**；
+      - 同步为 `stat()`（`__atomic_fetch_add`）、`gPanelBlanked`（原子 load/store/exchange）与 `dpuSetupLoad()`（原子状态机 `0→1→2` 并在 `startDirect()` 预热）补齐并发保护。
+    - **主机验证（ALL PASS）**：
+      - ASan/UBSan：`check-dpu-layers.py`（121 checks + 接线）、`check-scaled-swap.py`（直接提取生产 `validated` 方法，新增 Test 9 完整复现 16 深突发插队退队、64 槽满载 `reason=6` 不驱逐 + `>10 s` 僵尸回收与 4 线程 × 500 轮并发 CAS 压测）、`check-color-matrix.py`、`check-console-handoff.py`、`request-state.c`、`check-legacy-tailq-host.py`（29 checks）；
+      - **ThreadSanitizer（`-fsanitize=thread`）**：`check-scaled-swap.py` 4 线程并发 CAS 压测零数据竞争 PASS；
+      - XNU 实录编译参数 + `-Wall -Wextra -Werror`：`NativeLegacyDisplay.cpp` `__DATA 6852 B (+0 B)`。
+    - **内核与双变体镜像离线审计（ALL PASS，Not run on hardware）**：
+      - 内核：`kernel.macho` SHA-256 `d7211506ab3b26490722851b349cdfcaac493465bf0ca22603c91a70cdbb1766`（payload 封签拷贝 `a9e3427704742c48b0d787678ce360dc0d8d3d841d72e7335d1163cbe97b1e55`，`safe` 与 `acd` 逐字节一致）；
+      - `kernel-segment-slack.py`：`__TEXT` `1939400 / 1945600 (+6200 B)`，`__DATA` `2637640 / 2637824 (+184 B)`（净增 `+0 B`）；`check-kernel-archive-flags.py` OK；
+      - 反汇编实证：`_native_legacy_display_allocate` 仅 `0x34 B`（`< 0x60 B` 绑定检查窗口，正常分配 `12608 B` 后尾调 `NativeLegacyDisplayC2Ev`），`_sheng_default_dpu_layers` 为 `mov w0, #0x3; ret`；
+      - **镜像 1（日常默认基线 `safe`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg13-safe-12g.img`（`210,919,424 B`，SHA-256 `2e0a4daf2215f8875f963f3583912f9ee05999b08d4a6a600e4d93330c2b7a0b`；payload SHA-256 `3463c54d1a1739e3eb3dcdf24f732120dddaeb67af7ced14f2f9a9de5b5ce0ef`；启动参数 `985` 字符，与 `cd88cg12-safe` 逐字节一致；溯源 `UniXNU/out/provenance/cd88cg13-safe-12g-images.json`）；
+      - **镜像 2（含 `gpu-acd=1` 变体 `acd`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg13-acd-12g.img`（`210,919,424 B`，SHA-256 `f080c431a2605746ec02f72a792b3f85e1e2e5ab0919e1227979e178d8eebea7`；payload SHA-256 `f7d2dcf17b3d62741bd8b905abcd40fba80f9267646bad7286dc441b19949c16`；启动参数 `995` 字符，与 `cd88cg12-acd` 逐字节一致；溯源 `UniXNU/out/provenance/cd88cg13-acd-12g-images.json`）；
+      - 公共离线审计：两变体 `kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 4/4 条目齐全，NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`，OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
+    - **推荐 `cd88cg13-acd-12g` 上机验证顺序**（获用户当次同意后 `fastboot boot`）：
+      1. **冷启动 + 高负载加载软件压测**：免杀 `WindowServer` 登录后加载应用并快速移动光标，确认不再冻结、`[swap stats]` `flips == latches == retires`、`[dpu layers] composed == two_layer_swaps`、`[gpu acd] ok=1`；
+      2. **三项默认休眠组合联合实测与拔电休眠功耗**：`0x41000044` + `wifi_sleep_off=2` + `panel_bias_sleep=1` 同时生效下合盖 ≥30 s 开盖（验证亮屏、触控与 Wi-Fi 自动恢复 + 对比 `0.73 W` WFI 休眠基线）；
       3. **指纹按需断电 `kern.unixnu_fp_power=1`**（T2 `196d2b2`，Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
       4. **干净静置桌面 `kern.unixnu_bright_save=2` A/B**（Wave C C1 `0ea30e5` 400 ms 迟滞修复，待重测）：先关闭 Music / Steam / Activity Monitor 等常驻动画应用，采 `bright_save=1` vs `2` 与 `dpu_layers=3` vs `1` 拔电功耗；
       5. **用户态电池休眠策略**（`scripts/tablet-power-policy.sh --apply`，待用户授权）：将电池档 `sleep 0` / `powernap 1` / `tcpkeepalive 1` 收敛至 `sleep 5` / `displaysleep 2` / `powernap 0` / `tcpkeepalive 0`；
