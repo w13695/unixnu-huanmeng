@@ -26,9 +26,11 @@
   7. **`UniXNU/UniXNU-sheng#183`**（已 rebase 至最新 `upstream/main` 并更新至 `48e6ba4`，**`MERGEABLE` 且 `porting-record` CI 绿灯通过**）：已修复 `witheredAd` 留言指出的 `TouchProbe.cpp` 未定义符号（`nvt_touch_rebuild` → 上游 `nvt_touch_reset`）并在 PR 评论回复；合入 Wave B1 亮屏节能、WCN7850 ASPM L1、平台休眠关射频与 MHI M3（`0..2`，`NW_M3_BUSY` 缺省走 `weak_import` 回退）、硬件 DPU VBlank IRQ + 待机失败 `vblankResume` 修复、NT36532E 面板偏压冷断电与 DSC RC 寄存器（`0x91`/`0x92` + `0x0A` PPS）初始化、TDDI 唤醒固件重载、PSCI 深睡看门狗挂起与 PoC 刷写、UFS `ah8`/`readv` sysctl；全量 12 项主机套件、15 源文件真实 XNU `-Werror` 编译（含直接对照上游 `ShengNovatekTouch` 与新旧两版 `Ath12kWifi` 头文件）及 `porting-record.py check`（18 区域退出码 `0`）均通过。
   8. **`UniXNU/LLM-Docs#11`**（`docs/sheng-power-vblank-m3-sync` @ `9bb7f8c`）：同步更新中英双语 `TODO_TRACKER.md`，回填 2026-12-11 批次合入 SHA，并登记本批 7 个 PR 及负结果避坑记录。
 - **个人工作区仓库（`zus12873/unixnu-huanmeng`）**：`main`（含 `HANDOFF.md`、`docs/`、`scripts/`，已扫描零密钥/本机地址/策略文件）同步推送至 `origin/main`。
-- **明确未提上游（待实机验证或已证伪）**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、2 层 DPU 合成（含 `4a8607f` `CursorPlane`/`dc cvac`、`80235d7` Source Split、`0855bfc` 背景伪层/待机竞态修复、`a743855` `kickOnce` `completed_mask` 修复与 `UniXNU-sheng @ 23a738e` `Swap Queue` 非队头 `TAILQ_REMOVE` 修复）、`ShengDisplayStandby` 去抖期 `gStandbyWaitNeeded` 修复（`e3f6a2c`）、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分，已证伪无 `mmcx.lvl` 进 `0x4100c344`）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、macOS 27.3 Apps 列表修补（`e849098`，实机已通过、待后续统一提单）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
+- **明确未提上游（已实机验证待择机提单，或已证伪）**：
+  - **已实机验通待提上游**：2 层 DPU Source Split 硬件光标合成完整链路（`GopFramebuffer @ 4a8607f` + `80235d7` + `0855bfc` + `a743855`，`UniXNU-sheng @ 23a738e` `Swap Queue` 非队头 `TAILQ_REMOVE`）、`ShengDisplayStandby` 去抖期 `gStandbyWaitNeeded` 修复（`UniXNU-sheng @ e3f6a2c`）、macOS 27.3 Apps 列表修补（`UniXNU-sheng @ e849098`），以及 `UniXNU/LLM-Docs` GPU/休眠进度同步；
+  - **实验/已证伪/本机专有不提上游**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分，已证伪无 `mmcx.lvl` 进 `0x4100c344`）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg10-safe 实机点亮 2 层 DPU 硬件小光标（439/439 零闪屏零黑屏）并定位快速拖动插队冻结根因；已修复 `Swap Queue` 非队头 `TAILQ_REMOVE` 并构建 cd88cg11-safe（Not run on hardware）（2026-12-14）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg11-safe 实机验通 2 层 DPU 硬件光标全链路（1,350/1,350 硬件合成、零冻结零黑屏零闪屏）（2026-12-14）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -367,6 +369,20 @@
       - **推荐 `cd88cg11-safe` 上机验证顺序**（获用户当次同意后 `fastboot boot`）：
         1. **2 层 DPU 硬件光标全链路压力验收**：执行 `sudo sysctl -w kern.unixnu_dpu_layers=3 && sudo killall -9 WindowServer`，在登录界面与桌面内**快速大范围来回拖动触控板**（左半屏、跨中缝 `x=1524`、右半屏）、点击触屏隐藏光标再动触控板恢复，确认小光标清晰流畅、**不冻结不黑屏不闪屏**，并核对 `[swap stats]`（`flips == latches == retires`、`blank=0`、`to_boot=0`）、`[dpu layers]`（`composed == two_layer_swaps`、`without=0`、`last=0`）与 `[disp pm]`（`slp=0`）；
         2. **稳态亮屏续航基线 + `bright_save=2` 对比**（桌面静置后远程采 30 s `sheng_power_probe.sh`），以及按需应用 `scripts/tablet-power-policy.sh` 与日常稳定休眠组合（`kern.unixnu_sleep_psci=1090519108` `0x41000044` + `kern.unixnu_wifi_sleep_off=2`）。
+  - **`cd88cg11-safe` 实机验收通过（2026-12-14，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+    - **2 层 DPU 9.0 Source Split 硬件光标全链路实机 PASS（Track C 正式收口）**：
+      - 用户在登录界面与桌面内执行 `sudo sysctl -w kern.unixnu_dpu_layers=3 && sudo killall -9 WindowServer` 并连续使用 ~17.9 分钟（快速拖动光标、跨中缝、触屏隐藏与恢复等），反馈“目前一切正常”，小光标清晰流畅、零冻结、零闪屏、零黑屏。
+      - 实机 SSH 遥测全项绿灯：
+        - `[dpu layers]`：`mode=3 two_layer_swaps=1350 src=128x128 dst=986,336 fmt=0x42475241 composed=1350 without=0 last=0`（**1,350 / 1,350 = 100.0% 硬件合成**）；
+        - `[direct scanout]`：`flips=35208 mapped=97 mapfail=0 latch>50ms=0 max=31118us mean=4922us released=93 copied=0 to_boot=0`；
+        - `[swap stats]`：`validated=35209 copy=0 blank=0 flips=35208 latches=35208 retires=35207 max_depth=6`（经受 6 深突发队列无卡死，仅 1 个在途 `swapId=35224`）；
+        - `[mfb scan]`：`chk=33768 hand=33768 ovl=0`（零撕裂回归）；
+        - `[disp pm]`：`fsm=0 gated=0 slp=0 wk=0 err=0`、`[backlight bl_en]` `off=0 on=0`、`[disp vblank]` `irqs=35208 fault=0 spur=0`、`[ufs]` `poison=0/0/0`、`[touch]` `st=4 err=0`；
+        - `ioreg` `"Current Display"` 确认 `layer0`（`3048×2032`）与 `layer1`（`128×128` 光标）稳定并发扫描。
+    - **后续可选推进项**：
+      1. 稳态亮屏续航基线探测（桌面静置后远程 30 s `sheng_power_probe.sh`）+ `bright_save=1` vs `bright_save=2` 对比；
+      2. 按需应用 `scripts/tablet-power-policy.sh` 及日常稳定休眠组合（`kern.unixnu_sleep_psci=1090519108` `0x41000044` + `kern.unixnu_wifi_sleep_off=2`）；
+      3. 将本批已实机验通的通用修复整理独立 PR 向上游提交（2 层 DPU 硬件光标 + `TAILQ_REMOVE`、`ShengDisplayStandby` 去抖竞态、macOS 27.3 Apps 列表修补），并同步更新 `UniXNU/LLM-Docs`（均须先获用户同意）。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
