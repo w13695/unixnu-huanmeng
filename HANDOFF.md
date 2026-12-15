@@ -14,6 +14,32 @@
 
 ## 当前状态与最近里程碑
 
+### 0-cd88cg16. 镜像 `cd88cg16-safe` / `cd88cg16-acd`：`bright_save=3`、`gov10s`、`mem_bcm` 档位诊断、P0-1 帧关联、指纹系统设置面板（已构建并离线审计，Not run on hardware，2026-12-15）
+
+- **源码**：`UniXNU-sheng` `0081106`、`UniXNU` `4849c62d`、`NativeMetal` `1c59d40`，其余组件与 `cd88cg15` 相同。全部是本地提交，未推送。
+- **比 `cd88cg15` 多了什么**：
+  - 内核：§0-cpufreq-burst 和 §0-perf-wave0 的改动。**新行为默认都关着**，只有 `kern.unixnu_cpufreq` 多出诊断字段。
+  - 驱动：只改 P0-1 剖析抓取，不触发就不走新路径。
+  - **指纹集成（`aad2911`，不是这一轮写的，主机检查通过，未上机）**：系统设置里多一个"侧边指纹"面板，去掉 sudo 的指纹 PAM。它的开机脚本会改平板上的持久 Data：装面板和授权插件、删掉 `/etc/pam.d/sudo_local` 里的指纹段。从内存启动也一样会改，换回旧镜像不会自动还原。管理员弹窗指纹默认关；没启用过时，脚本不动系统授权规则（看过代码）。
+- **内核** `kernel.macho` SHA-256 `980c5daf5a748b41e21667553dede2748ef8c9b82a3891df7283110f8c4525e7`：
+  - `__TEXT` 余 +6032 B；`__DATA` 余 **+120 B**（`cd88cg15` 是 +184 B）。一个新 sysctl 约占 96 B，再加就要先腾地方。
+  - `check-kernel-archive-flags.py` OK；新字符串都在内核里。
+  - `cd88cg15` 的内核已备份为构建盘 `kernel/kernel.macho.cd88cg15-aa7eeacb`。
+- **镜像**（各 210,919,424 B，UEFI 与 `cd88cg15` 相同）：
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg16-safe-12g.img`，SHA-256 `2305d790a66b256957478c12fa93f7e0f1f1715da1ce6f5c68cfaf58298291bd`，参数 985 字符，与 `cd88cg15-safe` 逐字相同；
+  - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg16-acd-12g.img`，SHA-256 `db1c6819fd1442ca29621c21d3c355226672fea2a729b0c18f4741e31c906e1a`，参数 995 字符，只比 safe 多 `gpu-acd=1`。
+- **离线审计**（从成品镜像拆开，与 `cd88cg15` 逐个文件比对）：
+  - 变化只有内核、内核校验值、信任缓存、附加包，以及 ADT 里一段 256 字节的数据；`/chosen` 的 `darwinboot-*` 属性没变。
+  - 附加包只有 NativeMetal 驱动和指纹文件变了。
+  - 22 个代码签名哈希全部在信任缓存里，含新驱动 CDHash `0aa02abae995cb79b86416ba12ebd62302a857d8`。
+- **构建盘**：开工前有两个旧的可写附着留在同一个映像上（没有挂载卷），已卸掉；`diskutil verifyVolume` 正常。构建完已卸载构建盘和系统映像。
+- **上机顺序**（每一步都要用户当次同意；建议用 `acd`，和平板上验证过的 `cd88cg15-acd` 对应）：
+  1. 回归：进桌面、触控、Wi-Fi、合盖休眠唤醒一次；打开系统设置看"侧边指纹"面板。
+  2. 静置亮屏读 `sysctl -n kern.unixnu_cpufreq | grep gov10s`，再按 §0-cpufreq-burst 交替测 `bright_save=2` 和 `3`。
+  3. 2077 基线和剖析轮（§0-perf-wave0），基线直接在这个镜像上跑，不用先跑 `cd88cg15`。
+  4. 顺便按[问题记录](docs/issues/2026-12-10-launchd-disabled-jobs-not-applied.md)读 `disabled.plist`。
+  - 有问题就重新启动 `cd88cg15-acd`。
+
 ### 0-cpufreq-burst. 静置亮屏 `d1` 钉在 2707 MHz 的根因与可选修复 `bright_save=3`（主机验证完成，Not run on hardware，2026-12-15）
 
 - **根因：不是读数误报，是调频策略放大了短突发。**
@@ -28,8 +54,8 @@
     - 突发期间大核至少跑半速，E 核保持 768 MHz 底频；L3 取中间档。
   - 模型结果（5–16 ms 突发）：`d1` 均值从 1835–1991 MHz 降到 1119–1250 MHz，L3 从约 1800 MHz 降到 775–886 MHz。代价是单个突发更慢，例如 10 ms 的活从 15 ms 变成 24 ms。**省多少电要上机量。**
   - `kern.unixnu_cpufreq` 新增 `gov10s` 行：10 秒内各组平均频率、最高档时间占比、每个核的平均忙碌率，不受采样进程影响。`parse_cp2077_samples.py` 和 `sheng_power_probe.sh` 已能读取。
-- **验证**：`check-cpufreq-snapshot-host.py` 27 个场景通过（新增 `idle-burst` 439 项，ASan/UBSan）；休眠、显示待机、GPU 调频和 GPU 供电的主机检查通过；真实 XNU 参数 `-Werror` 编译通过，`__DATA` +16 B（连同 `mem_bcm` 诊断的 +32 B，按 `cd88cg15` 的 184 B 余量还剩约 136 B，未经链接确认）。
-- **上机顺序**（要先构建新镜像，每步都要用户当次同意）：
+- **验证**：`check-cpufreq-snapshot-host.py` 27 个场景通过（新增 `idle-burst` 439 项，ASan/UBSan）；休眠、显示待机、GPU 调频和 GPU 供电的主机检查通过；真实 XNU 参数 `-Werror` 编译通过，`__DATA` +16 B（连同 `mem_bcm` 诊断的 +32 B，链接后实测还剩 120 B）。
+- **上机顺序**（镜像 `cd88cg16` 已带上，每步都要用户当次同意）：
   1. 静置亮屏读 `gov10s`。`cpu_mean_pm` 第 4–7 个数约 50、而 `d1` 平均频率仍在 2000 MHz 以上，就证实了上面的根因；如果这几个数本身就有几百，说明真有负载，要先找是谁。
   2. 同一静置桌面交替测 `bright_save=2` 和 `3`，比较整机功耗。
   3. 在 `3` 下试打开应用、滚动、拖窗、锁屏解锁，看有没有变卡。有问题执行 `sudo sysctl -w kern.unixnu_bright_save=1`。
@@ -54,9 +80,9 @@
 - **用旧数据试跑得到的数**（旧镜像，只说明工具可用，不是新成绩）：`cd88bx-span1-sysmem1x` 有 96.75% 的帧超过 33.3 ms、47.8% 超过 50 ms，后段 16.2 FPS，48–58 s 的人群段 12.91 FPS。`cd88bu` Run 4 的 P0-1 里，`CS_IND local=64x1x1` 12 次共 10.52 ms，是仅次于 G-buffer 的单项，可作为 Wave 2 的第一候选。
 - **Mac mini 上留了 Rust 1.99.1 工具链**：`~/remote-work/toolchains/rust-1.99.1`（约 560 MB，从本机复制，没装进系统），以后 NativeMetal 的 Rust 测试可以放那边跑。
 - **下一步（每步都要用户当次同意）**：
-  1. `cd88cg15` 上跑基线，不需要新镜像：`scripts/nm-perf/cp2077_matrix.sh cg15-base --ambient <室温>`。
-  2. 另跑剖析轮：`scripts/nm-perf/cp2077_bench.sh cg15-prof --prof-at 63 --prof-at 98`。63 s 沿用 `cd88bu` Run 4；98 s 按旧样本的时间线推算落在人群段，先用基线的 `frames.csv` 核对。旧驱动的 `gap` 仍不可用，要等新镜像。
-  3. 构建带这两项诊断的镜像，再用 `want` / `cap` / `fails` 判断 Tier 2 卡住是否仍存在。
+  1. 在 `cd88cg16-acd` 上跑基线：`scripts/nm-perf/cp2077_matrix.sh cg16-base --ambient <室温>`。
+  2. 另跑剖析轮：`scripts/nm-perf/cp2077_bench.sh cg16-prof --prof-at 63 --prof-at 98`。63 s 沿用 `cd88bu` Run 4；98 s 按旧样本的时间线推算落在人群段，先用基线的 `frames.csv` 核对。新驱动的 `gap` 才能用，旧镜像上抓的不行。
+  3. 用 `want` / `cap` / `fails` 判断 Tier 2 卡住是否仍存在（镜像已构建，见 §0-cd88cg16）。
 
 ### 0-upstream-20261214. 最新实机验证成果全量推送至远端 GitHub 与最上游 PR（含 `#183` rebase/评审修复、`porting-record` CI 绿灯与 `LLM-Docs#11` 双语同步）（2026-12-14）
 
