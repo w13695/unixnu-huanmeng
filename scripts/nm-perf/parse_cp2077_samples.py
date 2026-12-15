@@ -9,7 +9,8 @@ only the samples in which the battery discharges: on a charger it says nothing a
 
 A cluster counts as clipped when it runs more than 5 % below the frequency it was voted ([thermal lmh] running/voted); closer pairs
 are steps of the frequency table. --window A:B keeps the samples taken from A to B seconds after sampling began (the benchmark
-without the loading before it). The mem_bcm want/cap/clamps/fails fields exist from the kernel that has them on.
+without the loading before it). The mem_bcm want/cap/clamps/fails fields and the gov10s line exist from the kernel that has them on.
+gov10s holds the governor's own 10 s means; unlike the clock of one moment they do not depend on when the sampler ran.
 """
 import argparse
 import json
@@ -49,11 +50,16 @@ def summarise_samples(text, window=None):
     power = [int(mv) * -int(ma) / 1e6 for s in samples for mv, ma in re.findall(r'^battery: .*?mv=(\d+) ma=(-\d+)', s, re.M)]
     votes = [tuple(map(int, m.groups())) for s in samples
              if (m := re.search(r'^mem_bcm .*? want=(\d+) cap=(\d+) clamps=(\d+) fails=(\d+)', s, re.M))]
+    means = [[int(v) for v in re.split('[/,]', ','.join(m.groups()))] for s in samples
+             if (m := re.search(r'^gov10s mhz=([\d/]+) top_pct=([\d/]+) cpu_mean_pm=([\d,]+)', s, re.M))]
+    mean = [median(column) for column in zip(*means)]
     gpu_c = numbers(r'^\[thermal\].*? gpu (-?[0-9.]+)/', samples)
     cpu7_c = numbers(r'^\[thermal\].*? cpu7 (-?[0-9.]+)/', samples)
     return {
         'samples': len(samples),
         'd1_mhz': clock('d1'), 'd2_mhz': clock('d2'),
+        'gov10s': {'d0_mhz': mean[0], 'd1_mhz': mean[1], 'd2_mhz': mean[2], 'top_pct': mean[3:6],
+                   'cpu_busy_pct': [round(v / 10, 1) for v in mean[6:]]} if mean else 'missing',
         'lmh_clipped_pct': round(100.0 * clipped / len(lmh), 1) if lmh else 'missing',
         'gpu_level': counts(numbers(r'^\[gpu dcvs\] level=(\d+)', samples)),
         'gpu_busy': median(numbers(r'^\[gpu dcvs\].*? busy=(\d+)%', samples)),

@@ -255,10 +255,19 @@ class Samples(unittest.TestCase):
         self.assertEqual(self.tool.summarise_samples(text)['mem_bcm_votes'],
                          {'want': {'1': 1, '2': 1}, 'cap': {'1': 2}, 'clamps_delta': 4, 'fails_delta': 0})
 
+    def test_ten_second_means(self):
+        row = 'gov10s mhz=900/{}/2900 top_pct=0/{}/80 cpu_mean_pm=10,20,30,{},500,400,300,900\n'
+        text = ''.join(sample(i, 2803200, 2956800, 2803, 100, 80.0) + row.format(mhz, top, busy)
+                       for i, (mhz, top, busy) in enumerate(((2700, 90, 600), (2700, 90, 600), (2100, 30, 800))))
+        self.assertEqual(self.tool.summarise_samples(text)['gov10s'], {
+            'd0_mhz': 900.0, 'd1_mhz': 2700.0, 'd2_mhz': 2900.0, 'top_pct': [0.0, 90.0, 80.0],
+            'cpu_busy_pct': [1.0, 2.0, 3.0, 60.0, 50.0, 40.0, 30.0, 90.0]})
+
     def test_lines_missing_on_the_tablet(self):
         result = self.tool.summarise_samples('== SAMPLE 0 t=0s\n[gpu dcvs] level=8 changes=1 busy=90% therm_cap=5 cool=0\n')
         self.assertEqual(result['d1_mhz'], 'missing')
         self.assertEqual(result['battery_w'], 'missing')
+        self.assertEqual(result['gov10s'], 'missing')
         self.assertEqual(result['gpu_busy'], 90.0)
 
 

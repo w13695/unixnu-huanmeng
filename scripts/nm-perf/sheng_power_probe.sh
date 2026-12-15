@@ -44,13 +44,14 @@ LOG="$OUT/samples.txt"
 } >> "$LOG"
 
 # Run the entire sampling loop inside a single persistent SSH session so per-sample
-# Ed25519 KEX handshakes do not spike d1 inside the 8-16 ms cpufreq window.
+# Ed25519 KEX handshakes do not spike d1 inside the 8-16 ms cpufreq window. The processes each sample starts still do: busy_pm,
+# cpu_busy_pm and the votes of one window read high on a still desktop. The gov10s line (10 s means) does not depend on them.
 TO=$(( SECONDS_TOTAL + 60 )) t "sh -c '
   i=0
   while [ \$i -le $COUNT ]; do
     echo \"== SAMPLE \$i t=\$(( i * $INTERVAL ))s\"
     sysctl -n kern.unixnu_charger_diag | head -2
-    sysctl -n kern.unixnu_cpufreq | head -7
+    sysctl -n kern.unixnu_cpufreq
     sysctl -n kern.unixnu_disp_diag | grep -E \"^\\[(disp clock|gpu dcvs|gpu ifpc|thermal|thermal lmh|sleep|pen|cpu wake|cpu psci|backlight bl_en|disp standby|disp intf|disp dsi0|disp dsi1|disp pm)\\]\"
     if [ \$i -lt $COUNT ]; then sleep $INTERVAL; fi
     i=\$(( i + 1 ))
@@ -82,6 +83,7 @@ psci_pd, psci_att, psci_inl, psci_err, psci_mig, psci_skt, psci_sks = [], [], []
 psci_meta = ""
 rec_masks, panel_parks, spi_masks = [], [], []
 bl_en_line, disp_standby_line, disp_pm_line = "", "", ""
+gov10s_line = ""
 g1s, g2s = [], []
 
 for s in samples:
@@ -103,6 +105,8 @@ for s in samples:
         if m.group(4): panel_parks.append(int(m.group(4)))
     m = re.search(r"\[cpu wake\].*?spi_mask=(0x[0-9a-f]+)", s)
     if m: spi_masks.append(m.group(1))
+    m = re.search(r"^(gov10s [^\n]+)", s, re.M)
+    if m: gov10s_line = m.group(1)
     m = re.search(r"(\[backlight bl_en\] [^\n]+)", s)
     if m: bl_en_line = m.group(1)
     m = re.search(r"(\[disp standby\] [^\n]+)", s)
@@ -158,6 +162,7 @@ if d0s:
     park_str = f" | rec={sorted(set(rec_masks))} park={sorted(set(panel_parks))} spi={sorted(set(spi_masks))}" if rec_masks else ""
     print(f"  CPU/L3  : d0={avg(d0s):.0f} MHz, d1={avg(d1s):.0f} MHz, d2={avg(d2s):.0f} MHz, L3={avg(l3s):.0f} MHz, {mem_str} | cpufreq poll={seq_hz:.1f} Hz{park_str}")
 if gpu_lvls:
+    if gov10s_line: print(f"  10s mean: {gov10s_line[7:]}")
     print(f"  GPU/Thm : level={min(gpu_lvls)}..{max(gpu_lvls)} busy={avg(gpu_busys):.1f}% | gpu={avg(gpu_ts):.1f} C, cpu3-6={avg(cpu36_ts):.1f} C | pen_other={pen_hz:.2f}/s")
 if len(ifpc_off) >= 2:
     doff = ifpc_off[-1] - ifpc_off[0]; don = ifpc_on[-1] - ifpc_on[0]
