@@ -18,24 +18,24 @@
 
 - **来由**：[持续性能方案](docs/superpowers/plans/2026-12-15-sheng-cpu-gpu-sustained-performance-plan.md) 和 [2077 接近 30 FPS 方案](docs/superpowers/plans/2026-12-15-sheng-a740-cp2077-30fps-plan.md) 都规定先有同条件基线和归因表，再按数据选优化。本轮只做不依赖实测的部分，**没有改任何默认值，Wave 1–3 的优化一项都没写**。实施计划：[wave0-tooling-implementation](docs/superpowers/plans/2026-12-15-sheng-perf-wave0-tooling-implementation.md)。
 - **查过**：UniXNU 组织的 PR（frame pacing、autotune、mem_bcm、benchmark、present timing、profil）和 NativeMetal `upstream/main` 新增的提交，没有同类工作。上游 `3298298` 的 FramePacing 只向 macOS 上报命令缓冲时刻，不含逐 pass 剖析。
-- **工作区（分支 `feat/perf-wave0-harness`，工作树 `workspace-feat-perf-wave0/`）**，都在 `scripts/nm-perf/`：
+- **已合入本地主线（2026-12-15，线性快进，未推送）**：工作区 `main`、`UniXNU-sheng` `main` @ `de1098d`、`NativeMetal` `local/integration-20261202-2077` @ `1c59d40`。合并后重跑：工作区 40 项测试通过，cpufreq 主机套件通过，NativeMetal 结果同下。`cd88cg15` 是合并前构建的，不含后两项。
+- **工作区**，都在 `scripts/nm-perf/`：
   - `cp2077_matrix.sh`：交错 A/B 短测（默认每组 3 次，起跑前 GPU 降到 50 °C 以下），再连续跑 18 分钟，最后出报告。不给 `--b` 就是单组基线。`--dry-run` 只列出要跑什么。两轮之间有加载时间，平板会略微降温，所以连续段不是完全不间断的负载。
   - `cp2077_bench.sh`：全程只用一个 SSH 连接；`--sample` 边跑边采频率、LMh、`mem_bcm`、温度和电池，汇总时去掉加载段；`--prof-at` 可给多次（酒吧、人群各一次）；记录内核版本、boot args 和驱动 CDHash。中断或失败也会停游戏并恢复 `UserSettings.json`。
   - `cp2077_compare.py`：按方案门槛判定（FPS ≥3% 或 P99 ≥5%，且超过基线组内波动）。不足 3 轮、起跑温差超过 3 °C、渲染尺寸不同，都不给通过结论。
   - `parse_nm_prof.py`：P0-1 按 pass 汇总。`parse_cp2077_frames.py` 新增 >33.3 ms / >50 ms 占比、后段 FPS、时间窗。`parse_cp2077_samples.py`：采样汇总。
   - 主机测试：`python3 -I -B -m unittest discover -s scripts/tests -p 'test_cp2077*'`，29 项通过。其中 6 项用替身 ssh 和替身游戏跑脚本本身；SSH 连接复用另在 Mac mini 上用同样的选项试过。
-- **UniXNU-sheng（分支 `feat/mem-bcm-diag` @ `474059b`）**：`kern.unixnu_cpufreq` 的 `mem_bcm` 行末加 `want=`（负载请求档）、`cap=`（当次上限）、`clamps=`（被限档的窗口数）、`fails=`（没按时完成或发不出去的次数）。`check-cpufreq-snapshot-host.py` 通过，真实 XNU 参数 `-Werror` 编译通过，`__DATA` +32 B。要重编内核才生效；提上游前还要补 `porting.toml` 证据。
-- **NativeMetal（分支 `feat/prof-frame-correlation` @ `1c59d40`）**：
+- **UniXNU-sheng（`de1098d`）**：`kern.unixnu_cpufreq` 的 `mem_bcm` 行末加 `want=`（负载请求档）、`cap=`（当次上限）、`clamps=`（被限档的窗口数）、`fails=`（没按时完成或发不出去的次数）。`check-cpufreq-snapshot-host.py` 通过，真实 XNU 参数 `-Werror` 编译通过，`__DATA` +32 B。要重编内核才生效；提上游前还要补 `porting.toml` 证据。
+- **NativeMetal（`1c59d40`）**：
   - **旧的多 submit 抓取会改变被测对象**：每个 submit 提交后都停下来等 GPU 做完，提交被串行化。所以以前报告里的 `gap`（例如 `cd88bu` Run 4 的 51.49 ms）含剖析器自己的等待，**不能当作 GPU 空闲时间引用**。各 pass 的执行时间不受影响。
   - 现在每个 submit 用自己的时间戳槽，全部提交后才一起等待并读回。每行加 `present=`、`cpu_submit_us=`、`gpu_ts=`，可以按帧切分，也能分开排队和执行时间。这里的 present 是游戏交出画面的时刻，不是面板显示的时刻。
   - Mac mini 上：`metal-plan` 49/49；`native-metal-v2-ffi` 39 项通过、3 项失败，这 3 项在改动前的代码上同样失败；macOS release 编译通过。抓取路径本身没有主机测试能覆盖，要上机确认。
 - **用旧数据试跑得到的数**（旧镜像，只说明工具可用，不是新成绩）：`cd88bx-span1-sysmem1x` 有 96.75% 的帧超过 33.3 ms、47.8% 超过 50 ms，后段 16.2 FPS，48–58 s 的人群段 12.91 FPS。`cd88bu` Run 4 的 P0-1 里，`CS_IND local=64x1x1` 12 次共 10.52 ms，是仅次于 G-buffer 的单项，可作为 Wave 2 的第一候选。
 - **Mac mini 上留了 Rust 1.99.1 工具链**：`~/remote-work/toolchains/rust-1.99.1`（约 560 MB，从本机复制，没装进系统），以后 NativeMetal 的 Rust 测试可以放那边跑。
 - **下一步（每步都要用户当次同意）**：
-  1. 三个分支合入各自本地主线。
-  2. `cd88cg15` 上跑基线，不需要新镜像：`scripts/nm-perf/cp2077_matrix.sh cg15-base --ambient <室温>`。
-  3. 另跑剖析轮：`scripts/nm-perf/cp2077_bench.sh cg15-prof --prof-at 63 --prof-at 98`。63 s 沿用 `cd88bu` Run 4；98 s 按旧样本的时间线推算落在人群段，先用基线的 `frames.csv` 核对。旧驱动的 `gap` 仍不可用，要等新镜像。
-  4. 构建带这两项诊断的镜像，再用 `want` / `cap` / `fails` 判断 Tier 2 卡住是否仍存在。
+  1. `cd88cg15` 上跑基线，不需要新镜像：`scripts/nm-perf/cp2077_matrix.sh cg15-base --ambient <室温>`。
+  2. 另跑剖析轮：`scripts/nm-perf/cp2077_bench.sh cg15-prof --prof-at 63 --prof-at 98`。63 s 沿用 `cd88bu` Run 4；98 s 按旧样本的时间线推算落在人群段，先用基线的 `frames.csv` 核对。旧驱动的 `gap` 仍不可用，要等新镜像。
+  3. 构建带这两项诊断的镜像，再用 `want` / `cap` / `fails` 判断 Tier 2 卡住是否仍存在。
 
 ### 0-upstream-20261214. 最新实机验证成果全量推送至远端 GitHub 与最上游 PR（含 `#183` rebase/评审修复、`porting-record` CI 绿灯与 `LLM-Docs#11` 双语同步）（2026-12-14）
 
