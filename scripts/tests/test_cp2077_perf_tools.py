@@ -204,5 +204,56 @@ class ProfAttribution(unittest.TestCase):
             self.tool.parse_dump('nothing here\n')
 
 
+def sample(i, d1, d2, lmh_d1, therm_cap, gpu, level=8, busy=90, tier=1, extra=''):
+    return f"""== SAMPLE {i} t={i * 2}s
+battery: st=4 pct=40 mv=4000 ma=-1500 temp=3850 fl=17 cyc=1536
+version=1 available=1 sequence=17 mode=4 panel_off=0 thermal_level=1 gold_shed=0
+d0 cpus=0-2 cores=A510/E mapped=1 enabled=1 ready=1 state_khz=787200 vote_khz=787200 vote_valid=1 busy_pm=0
+d1 cpus=3-6 cores=A715+A710/M mapped=1 enabled=1 ready=1 state_khz={d1} vote_khz=2803200 vote_valid=1 busy_pm=727
+d2 cpus=7 cores=X3/P mapped=1 enabled=1 ready=1 state_khz={d2} vote_khz=2956800 vote_valid=1 busy_pm=689
+mem_bcm enabled=1 ready=1 tier={tier} mc0_vote=8191 sh0_vote=8191 acv_vote=0 mc0_unit=4200000 sh0_unit=4200000 sends=7894{extra}
+[gpu dcvs] level={level} changes=1541 failed=0 busy={busy}% touch=13 therm_cap={therm_cap} cool=0
+[thermal] n=16287 cpu0-2 86.0/92.7 cpu3-6 90.7/97.1 cpu7 {gpu + 5}/97.1 cpuss 86.8/92.3 gpu {gpu}/90.0 modem 79.2/81.2
+[thermal lmh] d0 787/787 MHz en1 irq0 0/3fc/0 | d1 {lmh_d1}/2803 MHz en1 irq0 0/3f8/4 | d2 2956/2956 MHz en1 irq0 0/3f8/4
+"""
+
+
+class Samples(unittest.TestCase):
+    def setUp(self):
+        self.tool = load('parse_cp2077_samples')
+
+    def test_samples_summary(self):
+        text = sample(0, 2803200, 2956800, 2803, 100, 80.0) + sample(1, 1920000, 2342400, 1920, 130, 88.5, busy=60, tier=2)
+        result = self.tool.summarise_samples(text)
+        self.assertEqual(result['samples'], 2)
+        self.assertEqual(result['d1_mhz'], {'median': 2361.6, 'p10': 1920.0})
+        self.assertEqual(result['d2_mhz'], {'median': 2649.6, 'p10': 2342.4})
+        self.assertEqual(result['lmh_clipped_pct'], 50.0)
+        self.assertEqual(result['gpu_level'], {'8': 2})
+        self.assertEqual(result['gpu_busy'], 75.0)
+        self.assertEqual(result['therm_cap_delta'], 30)
+        self.assertEqual(result['mem_bcm_tier'], {'1': 1, '2': 1})
+        self.assertEqual((result['gpu_c_max'], result['cpu7_c_max']), (88.5, 93.5))
+        self.assertEqual(result['battery_w'], 6.0)
+        self.assertEqual(result['mem_bcm_votes'], 'missing')
+
+    def test_window_leaves_out_loading(self):
+        text = sample(0, 300000, 300000, 300, 100, 50.0) + sample(1, 2803200, 2956800, 2803, 100, 80.0) + sample(2, 2803200, 2956800, 2803, 109, 81.0)
+        result = self.tool.summarise_samples(text, window=(2, 4))
+        self.assertEqual((result['samples'], result['d1_mhz']['p10'], result['therm_cap_delta']), (2, 2803.2, 9))
+
+    def test_mem_bcm_vote_counters(self):
+        text = (sample(0, 2803200, 2956800, 2803, 100, 80.0, extra=' want=2 cap=1 clamps=10 fails=3') +
+                sample(1, 2803200, 2956800, 2803, 100, 80.0, extra=' want=1 cap=1 clamps=14 fails=3'))
+        self.assertEqual(self.tool.summarise_samples(text)['mem_bcm_votes'],
+                         {'want': {'1': 1, '2': 1}, 'cap': {'1': 2}, 'clamps_delta': 4, 'fails_delta': 0})
+
+    def test_lines_missing_on_the_tablet(self):
+        result = self.tool.summarise_samples('== SAMPLE 0 t=0s\n[gpu dcvs] level=8 changes=1 busy=90% therm_cap=5 cool=0\n')
+        self.assertEqual(result['d1_mhz'], 'missing')
+        self.assertEqual(result['battery_w'], 'missing')
+        self.assertEqual(result['gpu_busy'], 90.0)
+
+
 if __name__ == '__main__':
     unittest.main()
