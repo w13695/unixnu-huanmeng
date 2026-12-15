@@ -30,7 +30,7 @@
   - **已实机验通待提上游**：2 层 DPU Source Split 硬件光标合成完整链路（`GopFramebuffer @ 4a8607f` + `80235d7` + `0855bfc` + `a743855`，`UniXNU-sheng @ 23a738e` `Swap Queue` 非队头 `TAILQ_REMOVE`）、`ShengDisplayStandby` 去抖期 `gStandbyWaitNeeded` 修复（`UniXNU-sheng @ e3f6a2c`）、macOS 27.3 Apps 列表修补（`UniXNU-sheng @ e849098`），以及 `UniXNU/LLM-Docs` GPU/休眠进度同步；
   - **实验/已证伪/本机专有不提上游**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分，已证伪无 `mmcx.lvl` 进 `0x4100c344`）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg13 实机验通 64 槽无锁 2 层显示并二分实锤 `0x41000044` 唤醒复位，已切换默认单核 `0x40000004` 并构建 cd88cg14 双变体（2026-12-15）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg14-acd 全默认 18 分钟拔电休眠实机 PASS，已合入 3 项审查加固修复并构建日用候选 cd88cg15 双变体（2026-12-15）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -444,12 +444,37 @@
       - **镜像 1（日常默认基线 `safe`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg14-safe-12g.img`（`210,919,424 B`，SHA-256 `4bd4c05e36fde78a86d1cadf4b12343b58cdad4c3e07d7cb84a92ef3e5f8ac61`；payload SHA-256 `26ea23a2e4ada027f3bbecc5c6803d3d0dd5ed3032abbf6655d3ecaffd393cc3`；启动参数 `985` 字符；溯源 `UniXNU/out/provenance/cd88cg14-safe-12g-images.json`）；
       - **镜像 2（含 `gpu-acd=1` 变体 `acd`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg14-acd-12g.img`（`210,919,424 B`，SHA-256 `d49497a8fa9e9506a6166f770e1995e4b2f66df99d4f15caa0ca955234ac643a`；payload SHA-256 `d8a910ceec6f74fcdb3c827b817c9e4488120843d2d3371fbf7d47bd983e1d1d`；启动参数 `995` 字符；溯源 `UniXNU/out/provenance/cd88cg14-acd-12g-images.json`）；
       - 公共离线审计：两变体 `kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 齐全（含 `dyld_shared_cache_arm64e.11,7389ac4,cbce2794,7bd32294`），NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`，OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
-    - **推荐 `cd88cg14-acd-12g`（或 `cd88cg14-safe-12g`）上机验证顺序**（获用户当次同意后 `fastboot boot`）：
-      1. **冷启动全默认联合合盖休眠验收**：不改任何 `sysctl` 直接验证开机默认态（`sleep_psci=0x40000004` + `wifi_sleep_off=2` + `panel_bias_sleep=1` + `dpu_layers=3` + `gpu-acd=1`），拔电合盖 ≥30 s 开盖，核验 `[sleep psci] state=0x40000004 pd>=1 src=240`、`[wifi sleep link] m3=1 lost=0`、**`[panel power] en=1 cuts>=1 cold_ups>=1 inits>=1 init_fail=0`**（验证 `49f27a8` 竞态修复）、画面无花屏、触控与 Wi-Fi 恢复、`[gpu acd] ok=1`；
-      2. **拔电休眠功耗与亮屏静置功耗 A/B**：采 `cd88cg14` 完整默认态拔电休眠功耗（对比 `0.73 W` WFI 基线），以及关闭常驻动画应用后干净桌面 `bright_save=1 vs 2` 与 `dpu_layers=3 vs 1` 拔电功耗；
-      3. **指纹按需断电 `kern.unixnu_fp_power=1`**（Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
+    - **`cd88cg14-acd-12g` 实机验证结果（2026-12-15，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+      - **冷启动全默认组合拔电深睡 18 分 2 秒实机 100% PASS**（零修改任何 `sysctl`）：
+        - `pmset` 拔电合盖深睡 `1,082 s`（`00:30:49 → 00:48:51`），电量 `31% → 31%`，电池温度 `33.5 °C → 26.5 °C`（-7.0 °C），双电芯总计仅耗 `68 mAh`（含合盖前与醒后 47 s 亮屏；扣掉醒后亮屏估算休眠功耗约 `0.3~0.5 W`，低于 `0.73 W` WFI 基线）；
+        - `[sleep] sleeps=1 lid=1 will=1 woke=1`、`[sleep psci] state=0x40000004 att=1 pd=1 err=0 src=240 wdt_off=1 wdt_on=1 wdt_rc=0`；
+        - `[wifi sleep] en=2 off=1 on=1`、`[wifi sleep link] m3=1 m3_last=1 lost=0`（唤醒自动联网）；
+        - `[panel power] en=1 cuts=2 cold_ups=2 inits=2 init_fail=0 up_ms=56`（`49f27a8` 生效，冷初始化无花屏）、`[touch] st=4 err=0 wake=2/0/2/2 fw=0x13`、`[dpu layers] mode=3 composed=883/883 without=0`、`[gpu acd] en=1 aoss=0 tries=1 ok=1`、`[disp pm] err=0 wk_ms=200`。
+      - **现场数据同时实证 1 项次生竞态**：仅 `1` 次休眠出现 `slp=2 / cuts=2 / cold_ups=2`，系合盖 `WillSleep` 期间迟到锁屏帧调用 `standbyWaitAwakeSlow()` 清空 `st->inSystemSleep` 导致面板刚睡下又被冷唤醒一次，已在 `cd88cg15` 彻底闭环。
+  - **十二轮代码审查 3 项加固修复并构建日用候选 `cd88cg15-safe` + `cd88cg15-acd`（2026-12-15，全部本地提交未推送，Not run on hardware）**：
+    - `UniXNU-sheng @ 1fce2c7`（`ShengPanelPower.{h,cpp}` / `ShengDisplayStandby.{h,cpp}` / `tests/{panel_power_host.c,display_standby_host.c}` / `scripts/check-{panel-power,display-standby}-host.py`）：
+      1. **P1 面板供电与初始化完成态分离 + 唤醒失败有界恢复**：`PanelPower` 堆状态拆分为 `ShengPanelStateReady / Off / Uninited`（`+0 B __DATA`），仅全量初始化包成功才置 `Ready`；`executeExitStandby()` 遇 `sheng_panel_power_on()` 失败先 DSI 软复位原地重试 1 次，仍失败则跳过 `0x11 SLEEP_OUT`/`0x29 DISPLAY_ON`（防花屏），由 `sheng_disp_standby_after_exit()` 留在 `ASLEEP`（不误标 `AWAKE`）执行最多 3 轮有界恢复，耗尽才恢复 INTF/`vblankResume` 转 `FAULTED` 并保留 `Uninited` 供后续恢复；
+      2. **P1/P2 系统休眠期屏蔽迟到锁屏帧**：`sheng_display_standby_sleep_quiesce()` 立即武装 `gStandbyWaitNeeded=1` 并唤醒阻塞等待者；`standbyWaitAwakeSlow()` 绝不清 `st->inSystemSleep`，经 `sheng_disp_wait_awake_plan()` 在 `inSystemSleep=1` 时立即返回 `false`（直到 `wake_async()` 显式清除）。
+    - `GopFramebuffer @ 572de0f` & `UniXNU @ ea855663`（`NativeLegacyDisplay.cpp` / `Test/{check-scaled-swap.py,check-dpu-layers.py}`）：
+      1. **联动 MMIO 安全保护**：`NativeLegacyDisplay` 适配 `bool sheng_display_standby_wait_awake(void)`，在全部 6 处 DPU MMIO 路径（Layer 1 更新/关闭、空帧 `directToBoot`、直接 `flip`、`flipStagedNow`、复制回退 `directToBoot`）返回 `false` 时不碰门控 DPU 寄存器、直接干净退队迟到帧；
+      2. **P2 双层默认能力单层回退**：`startDisplay()` 先跑 `startVsync(); startDirect();` 再执行 `layersControl(1, initLayers)`；`layersControl(1, 3)` 严格校验 `directOn && dpuSetupLoad()`，任一失败自动回退 `layersMode=1` 并发布单层（移除 `CursorPlane`）。
+    - **主机验证与编译审计（ALL PASS）**：
+      - `git diff --check` 零告警；ASan/UBSan：`check-panel-power-host.py`（221×2 + wiring）、`check-display-standby-host.py`（536×2 + wiring，含两种交错时序与面板初始化失败恢复）、`check-sheng-sleep-host.py`（467+6）、`check-sleep-system-host.py`（259）、`check-gpu-power-host.py`、`check-legacy-tailq-host.py`（29）、`check-dpu-layers.py`（121 + wiring）、`check-scaled-swap.py`（含 Test 10 系统休眠跳帧与 `layersControl` 单层回退）、`check-color-matrix.py`、`check-console-handoff.py`、`request-state.c`；
+      - **ThreadSanitizer（`-fsanitize=thread`）**：`check-scaled-swap.py` 零数据竞争 PASS；
+      - `check-board-compile.py --data`（`-Wall -Wextra -Werror`）：`ShengPanelPower.cpp` `12 B`、`ShengDisplayStandby.cpp` `36 B`、`NativeLegacyDisplay.cpp` `6852 B`（均 `+0 B`）。
+    - **内核与双变体镜像离线审计（ALL PASS，Not run on hardware）**：
+      - 内核：`kernel.macho` SHA-256 `aa7eeacb4aeb33a6906c7c42fa073d2ec8bb62d8dbb37e35a7d20938b671966b`；
+      - `kernel-segment-slack.py`：`__TEXT` `1939568 / 1945600 (+6032 B)`，`__DATA` `2637640 / 2637824 (+184 B，净增 +0 B)`；`check-kernel-archive-flags.py` OK；
+      - 反汇编与符号实证：`_native_legacy_display_allocate` `0x34 B`（`< 0x60 B` 窗口）、`_sheng_panel_power_needs_init` 与 `_sheng_display_standby_wait_awake` 及冷启失败跳过 `SLEEP_OUT/DISPLAY_ON` 字串均已编入；
+      - **镜像 1（日常默认基线 `safe`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg15-safe-12g.img`（`210,919,424 B`，SHA-256 `7d986822aee7a2754d2d90e6cd44e05004ef25cd476adb942bb1bb9c4b69bc6c`；payload SHA-256 `9410e79d1e35c2d04797ffe280f6524fba5562805887b50dfbb285b319b74e82`；启动参数 `985` 字符；溯源 `UniXNU/out/provenance/cd88cg15-safe-12g-images.json`）；
+      - **镜像 2（含 `gpu-acd=1` 变体 `acd`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg15-acd-12g.img`（`210,919,424 B`，SHA-256 `4a8aa561de9eb20c0700f6b153646c5d59e4740a8c936c16cb270bc596e7c4f1`；payload SHA-256 `536884e6d17f52bac0756b32e288e5a38c96c6ddf6fad51744a407f5fce6cbd9`；启动参数 `995` 字符；溯源 `UniXNU/out/provenance/cd88cg15-acd-12g-images.json`）；
+      - 公共离线审计：`kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 4/4 条目齐全，NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`，OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
+    - **推荐 `cd88cg15-acd-12g`（或 `cd88cg15-safe-12g`）上机验证顺序**（获用户当次同意后 `fastboot boot`）：
+      1. **冷启动全默认合盖休眠回归**：不改 `sysctl` 合盖 ≥30 s 开盖，确认 `sleeps=1` 对应 **`slp=1 / cuts=1 / cold_ups=1 / inits=1 / init_fail=0`**（验证消除 `cd88cg14` 的 `slp=2/cuts=2` 迟到帧重唤）、`[sleep psci] state=0x40000004 pd=1 src=240`、`[wifi sleep link] m3=1 lost=0`、`[dpu layers] composed==two_layer_swaps`、`[gpu acd] ok=1`；
+      2. **指纹按需断电 `kern.unixnu_fp_power=1`**（Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
+      3. **干净静置桌面拔电功耗 A/B**：关闭常驻动画应用后测 `bright_save=1 vs 2`、`dpu_layers=3 vs 1` 与完整默认态拔电休眠功耗；
       4. **用户态电池休眠策略**（`scripts/tablet-power-policy.sh --apply`，待用户授权）；
-      5. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**（后续若需继续冲击簇级/系统级深睡，再针对 `0x41000044` 簇下电冷复位路径单独排查）；收口后经用户同意再整理新一批上游 PR 并同步 `UniXNU/LLM-Docs`。
+      5. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；收口后经用户同意再整理新一批上游 PR 并同步 `UniXNU/LLM-Docs`。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
