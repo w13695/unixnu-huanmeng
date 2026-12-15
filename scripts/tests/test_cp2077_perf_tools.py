@@ -76,5 +76,66 @@ class FrameMetrics(TempCase):
         self.assertIn('>33.3ms 100.0%, >50ms 0.0%, tail 25.0 FPS', self.tool.format_line(result))
 
 
+class Compare(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.tool = load('cp2077_compare')
+
+    def group(self, name, fps_values, p99=100.0, start_gpu=45.0):
+        """One run per value: 98 even frames at that FPS, plus two frames of p99 ms that set P99 and not the average."""
+        runs = []
+        for i, value in enumerate(fps_values):
+            tail = p99[i] if isinstance(p99, (list, tuple)) else p99
+            runs.append(write_run(self.root / f'{name}{i}', [1000.0 / value] * 98 + [tail] * 2, start_gpu, fps=value))
+        return self.tool.group_stats(runs)
+
+    def test_fps_gate_needs_3pct_and_noise(self):
+        base = self.group('a', [19.0, 19.2, 19.4])
+        self.assertEqual(self.tool.verdict(base, self.group('b', [19.9, 20.0, 20.1]))['result'], 'pass')
+        self.assertEqual(self.tool.verdict(base, self.group('c', [19.5, 19.6, 19.7]))['result'], 'fail')
+        # +4.2 % in the median, but the baseline itself spreads by 1.2 FPS.
+        noisy = self.group('d', [18.6, 19.2, 19.8])
+        self.assertEqual(self.tool.verdict(noisy, self.group('e', [19.9, 20.0, 20.1]))['result'], 'fail')
+
+    def test_p99_gate(self):
+        base = self.group('a', [19.0, 19.0, 19.0], p99=[100, 101, 102])
+        self.assertEqual(self.tool.verdict(base, self.group('b', [19.0, 19.0, 19.0], p99=94))['result'], 'pass')
+        self.assertEqual(self.tool.verdict(base, self.group('c', [19.0, 19.0, 19.0], p99=98))['result'], 'fail')
+
+    def test_other_metric_regression_blocks(self):
+        base = self.group('a', [19.0, 19.2, 19.4])
+        result = self.tool.verdict(base, self.group('b', [20.0, 20.1, 20.2], p99=110))
+        self.assertEqual(result['result'], 'fail')
+        self.assertTrue(any('P99' in reason for reason in result['reasons']))
+
+    def test_insufficient_runs(self):
+        base = self.group('a', [19.0, 19.2, 19.4])
+        self.assertEqual(self.tool.verdict(base, self.group('b', [25.0, 25.0]))['result'], 'insufficient')
+
+    def test_start_temp_mismatch(self):
+        base = self.group('a', [19.0, 19.2, 19.4], start_gpu=45.0)
+        result = self.tool.verdict(base, self.group('b', [25.0, 25.0, 25.0], start_gpu=49.0))
+        self.assertEqual(result['result'], 'inconclusive (start temp)')
+
+    def test_missing_frames_skipped(self):
+        runs = [write_run(self.root / f'r{i}', [50] * 20) for i in range(3)]
+        runs.append(write_run(self.root / 'aborted', None))
+        runs.append(self.root / 'never-started')
+        stats = self.tool.group_stats(runs)
+        self.assertEqual(stats['runs'], 3)
+        self.assertEqual([Path(d).name for d in stats['skipped']], ['aborted', 'never-started'])
+        self.assertEqual(stats['avg_fps']['median'], 20.0)
+
+    def test_start_temps(self):
+        temps = self.tool.read_start_temps(write_run(self.root / 'r', [50] * 4, start_gpu=44.8))
+        self.assertEqual(temps, {'gpu': 44.8, 'cpu7': 50.3, 'battery': 30.5})
+
+    def test_report_has_no_paths(self):
+        runs = [write_run(self.root / f'r{i}', [50] * 20) for i in range(3)]
+        report = self.tool.report([('A', self.tool.group_stats(runs)), ('B', self.tool.group_stats(runs))])
+        self.assertNotIn(str(self.root), report)
+        self.assertIn('| avg_fps |', report)
+
+
 if __name__ == '__main__':
     unittest.main()
