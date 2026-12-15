@@ -14,6 +14,27 @@
 
 ## 当前状态与最近里程碑
 
+### 0-cpufreq-burst. 静置亮屏 `d1` 钉在 2707 MHz 的根因与可选修复 `bright_save=3`（主机验证完成，Not run on hardware，2026-12-15）
+
+- **根因：不是读数误报，是调频策略放大了短突发。**
+  - XNU 的空闲计时（`recount_processor_idle` / `_run` / `_usage`）进出对称，`sheng_cpu_idle_mach` 没有错。`cd88ca` 用零 fork 采样时 `d1` 就在 1401 MHz。
+  - 调频器每 8–32 ms 看一次，取同一组核里最忙的那个。`cpu3–6` 各自约 94% 空闲，但任何一个核连续跑 10 ms，就会让整组跳到最高频并至少保持 64 ms，同时打断 L3 的 200 ms 静置计时。
+  - 用真实的 `governorThread` 加突发负载模型在主机上复现。忙碌率按 `cd88cg15` 实测校准，突发长 5–25 ms 时，`d1` 有 46–57% 的时间在最高档，L3 有 94–100% 的时间在最高档。**突发长度是假设值，平板上还没测过。**
+  - 读快照本身也会抬高读数：每次采样都要先启动 `sysctl` 等进程，它们就跑在这些核上。所以之前看到的 `busy_pm=53–100%` 偏高。
+- **改动（`UniXNU-sheng` `0081106`，已合入本地 `main`，未推送）**：
+  - `kern.unixnu_bright_save=3`，在 2 的基础上再加突发过滤，**默认仍是 1**，没有新启动参数：
+    - 亮屏、没有输入、没有新画面、没有 GPU 渲染时，按每个核 128 ms 的平均值调频，结果不会高于原来的值；
+    - 连续忙满 64 ms 就不再过滤。模型里持续负载升到最高档的时间从 37 ms 变成 77 ms；
+    - 突发期间大核至少跑半速，E 核保持 768 MHz 底频；L3 取中间档。
+  - 模型结果（5–16 ms 突发）：`d1` 均值从 1835–1991 MHz 降到 1119–1250 MHz，L3 从约 1800 MHz 降到 775–886 MHz。代价是单个突发更慢，例如 10 ms 的活从 15 ms 变成 24 ms。**省多少电要上机量。**
+  - `kern.unixnu_cpufreq` 新增 `gov10s` 行：10 秒内各组平均频率、最高档时间占比、每个核的平均忙碌率，不受采样进程影响。`parse_cp2077_samples.py` 和 `sheng_power_probe.sh` 已能读取。
+- **验证**：`check-cpufreq-snapshot-host.py` 27 个场景通过（新增 `idle-burst` 439 项，ASan/UBSan）；休眠、显示待机、GPU 调频和 GPU 供电的主机检查通过；真实 XNU 参数 `-Werror` 编译通过，`__DATA` +16 B（连同 `mem_bcm` 诊断的 +32 B，按 `cd88cg15` 的 184 B 余量还剩约 136 B，未经链接确认）。
+- **上机顺序**（要先构建新镜像，每步都要用户当次同意）：
+  1. 静置亮屏读 `gov10s`。`cpu_mean_pm` 第 4–7 个数约 50、而 `d1` 平均频率仍在 2000 MHz 以上，就证实了上面的根因；如果这几个数本身就有几百，说明真有负载，要先找是谁。
+  2. 同一静置桌面交替测 `bright_save=2` 和 `3`，比较整机功耗。
+  3. 在 `3` 下试打开应用、滚动、拖窗、锁屏解锁，看有没有变卡。有问题执行 `sudo sysctl -w kern.unixnu_bright_save=1`。
+- **查过，没有**：`UniXNU/UniXNU-sheng` 和 `UniXNU/UniXNU` 的 PR（cpufreq、cpu frequency、governor、bright_save、idle power），以及 `UniXNU-sheng` 各远端分支上这两个文件的历史。提上游前还要补 `porting.toml` 证据。
+
 ### 0-perf-wave0. 2077 / 持续性能两份方案的 Wave 0：测量工具、`mem_bcm` 档位诊断、P0-1 帧关联（主机验证完成，Not run on hardware，2026-12-15）
 
 - **来由**：[持续性能方案](docs/superpowers/plans/2026-12-15-sheng-cpu-gpu-sustained-performance-plan.md) 和 [2077 接近 30 FPS 方案](docs/superpowers/plans/2026-12-15-sheng-a740-cp2077-30fps-plan.md) 都规定先有同条件基线和归因表，再按数据选优化。本轮只做不依赖实测的部分，**没有改任何默认值，Wave 1–3 的优化一项都没写**。实施计划：[wave0-tooling-implementation](docs/superpowers/plans/2026-12-15-sheng-perf-wave0-tooling-implementation.md)。
@@ -509,7 +530,7 @@
            - **抓到重大亮屏省电根因线索**：`top`（95.5% idle）与 `ArmCpu` 底层 5 s 差分（`cpu0–2` 空闲 `98.1–98.6%`、`cpu3–6` 空闲 `93.3–95.5%`、`cpu7` 空闲 `96.6%`）均证实整机高度空闲，但 `CpuFreqProbe` 读 `sheng_cpu_idle_mach`（`recount_processor_usage`）持续把 `d1`（`cpu3–6`）误判为 **`53–100%` 忙**，导致 `d1` 被死钉在 **`2707 MHz`**（偶发降到 `1401–1536 MHz` 立刻报 `busy=983–1000` 弹回）、`l3=1804 MHz`、`mem_bcm tier=1–2`、`brightQuiet` 永不进入。修复该 `busy_pm` 误报预计可显著拉低静置亮屏功耗。
         3. **用户态电池休眠策略 + 自动空闲深睡（实机 100% PASS）**：用户授权应用 `pmset -b sleep 5 displaysleep 2 powernap 0 tcpkeepalive 0`（恢复 `bright_save=1`），`scripts/tablet-power-policy.sh --check` 4/4 `ok`（退出码 `0`）；随后完整拔电静置，实测自动从 2 分钟息屏进入 **5 分钟自动空闲深睡（`'Idle Sleep':TCPKeepAlive=disabled`）持续 `1,091 s`（18 分 11 秒，`03:33:08 → 03:51:19`）**，电量 **`30% → 30%`**（零掉百分比），温度 `24.4 °C`，电源键干净唤醒（`[sleep] sleeps=2 lid=1 pwr=1 will=3 woke=3`、`[sleep psci] state=0x40000004 att=2 pd=2 err=0 src=513 wdt_off=2 wdt_on=2`、`[panel power] cuts=3 cold_ups=3 inits=3 init_fail=0 up_ms=54`、`[wifi sleep link] m3=3 m3_last=1 lost=0`、`[cpu psci] att=285 pd=285 err=0`、`[dpu layers] 4096/4097`、`[touch] wake=10/0/10/10 err=0`、`[gpu ifpc] off=43687 ffail=0`）。
     - **下一步高价值候选**：
-      1. **深挖并修复 `CpuFreqProbe` 误报 `d1 busy_pm=53–100%` 导致静置亮屏钉死 `2707 MHz / 4.1 W`**（高收益亮屏续航突破口）；
+      1. ~~修复 `CpuFreqProbe` 误报 `d1 busy_pm`~~：**不是误报**，代码已完成、待上机，见 §0-cpufreq-burst；
       2. **整理并推送新一轮上游 PR 批次**（2 层 DPU 硬件光标 + 64 槽位 CAS、`ShengDisplayStandby`/`ShengPanelPower` 加固、macOS 27.3 Apps 列表修复 + `porting-record.py check` + `UniXNU/LLM-Docs` 同步，待用户同意）；
       3. **立项实施指纹系统深度集成**（按 `docs/superpowers/plans/2026-12-15-sheng-fingerprint-system-integration-design.md` 先定侧边栏名称再按 T2 分阶段推进）；
       4. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；顺手补 1 次深睡唤醒后 `wait-finger` 复验即可评估 `fp-idle-power=1` 默认化。
