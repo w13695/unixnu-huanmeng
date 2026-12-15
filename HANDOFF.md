@@ -30,7 +30,7 @@
   - **已实机验通待提上游**：2 层 DPU Source Split 硬件光标合成完整链路（`GopFramebuffer @ 4a8607f` + `80235d7` + `0855bfc` + `a743855`，`UniXNU-sheng @ 23a738e` `Swap Queue` 非队头 `TAILQ_REMOVE`）、`ShengDisplayStandby` 去抖期 `gStandbyWaitNeeded` 修复（`UniXNU-sheng @ e3f6a2c`）、macOS 27.3 Apps 列表修补（`UniXNU-sheng @ e849098`），以及 `UniXNU/LLM-Docs` GPU/休眠进度同步；
   - **实验/已证伪/本机专有不提上游**：PSCI `mode=5`、NT36532E AVR DFPS、Wi-Fi 档位 3 PCIe L2/`PERST#`、`ShengSleepSystem`（含 `4907efb` / `c511c9d` `mxc`/`mmcx`/`MM1` 拆分，已证伪无 `mmcx.lvl` 进 `0x4100c344`）、`fp-idle-power`、`gpu-acd` AOSS QMP、`bright_save=2`、实时 `[swap rejected]`/`[backlight]` 导出（`452b58a`）、`bb053fc`（依赖旧 PR `#174`）及 12 GiB 专有配置；其余 4 个旧 PR（`UniXNU-sheng#174/#179`、`UniXNU#354`、`Adreno740#34`）按用户选择保持不动。
 
-### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：cd88cg14-acd 全默认 18 分钟拔电休眠实机 PASS，已合入 3 项审查加固修复并构建日用候选 cd88cg15 双变体（2026-12-15）
+### 0-cd88cg. TODO-3.1 第二阶段、TODO-3.2 完整版、TODO-3.3、2 层 DPU 合成 & Apps 列表修复：日用候选 cd88cg15-acd 实机全默认合盖深睡 100% PASS（`sleeps=1 → slp=1/cuts=1/cold_ups=1/inits=1` 精准 1:1 收敛）（2026-12-15）
 
 - **合入本地 `main` 并构建（2026-12-13）**：四项按线性提交合进各检出的本地 `main`，未推送。
   - UniXNU-sheng `main` 上的提交：
@@ -469,12 +469,20 @@
       - **镜像 1（日常默认基线 `safe`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg15-safe-12g.img`（`210,919,424 B`，SHA-256 `7d986822aee7a2754d2d90e6cd44e05004ef25cd476adb942bb1bb9c4b69bc6c`；payload SHA-256 `9410e79d1e35c2d04797ffe280f6524fba5562805887b50dfbb285b319b74e82`；启动参数 `985` 字符；溯源 `UniXNU/out/provenance/cd88cg15-safe-12g-images.json`）；
       - **镜像 2（含 `gpu-acd=1` 变体 `acd`）**：`UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg15-acd-12g.img`（`210,919,424 B`，SHA-256 `4a8aa561de9eb20c0700f6b153646c5d59e4740a8c936c16cb270bc596e7c4f1`；payload SHA-256 `536884e6d17f52bac0756b32e288e5a38c96c6ddf6fad51744a407f5fce6cbd9`；启动参数 `995` 字符；溯源 `UniXNU/out/provenance/cd88cg15-acd-12g-images.json`）；
       - 公共离线审计：`kernel.macho.adt`（`18,620 B`）`/chosen/text-fixups` 4/4 条目齐全，NativeMetal CDHash `41a0e34bb05e8a0a2f6fe3b064c1d4c0d43d0fbb` 命中 `kernel.macho.trustcache`，OS DMG `/tmp/unixnu-os-26C5035r` 已卸载。
-    - **推荐 `cd88cg15-acd-12g`（或 `cd88cg15-safe-12g`）上机验证顺序**（获用户当次同意后 `fastboot boot`）：
-      1. **冷启动全默认合盖休眠回归**：不改 `sysctl` 合盖 ≥30 s 开盖，确认 `sleeps=1` 对应 **`slp=1 / cuts=1 / cold_ups=1 / inits=1 / init_fail=0`**（验证消除 `cd88cg14` 的 `slp=2/cuts=2` 迟到帧重唤）、`[sleep psci] state=0x40000004 pd=1 src=240`、`[wifi sleep link] m3=1 lost=0`、`[dpu layers] composed==two_layer_swaps`、`[gpu acd] ok=1`；
-      2. **指纹按需断电 `kern.unixnu_fp_power=1`**（Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
-      3. **干净静置桌面拔电功耗 A/B**：关闭常驻动画应用后测 `bright_save=1 vs 2`、`dpu_layers=3 vs 1` 与完整默认态拔电休眠功耗；
-      4. **用户态电池休眠策略**（`scripts/tablet-power-policy.sh --apply`，待用户授权）；
-      5. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；收口后经用户同意再整理新一批上游 PR 并同步 `UniXNU/LLM-Docs`。
+    - **`cd88cg15-acd-12g` 实机验证结果（2026-12-15，用户同意后 `fastboot boot`，槽位 a，重试计数 7/7，仅内存启动）**：
+      - **冷启动全默认态 + 3 项审查加固修复全部实机 PASS**（一次启动即进桌面，零修改 `sysctl`）：
+        - 开机即验证 `IOMFBNumLayers = {MaxNumLayers=2}`、`CursorPlane = 1`（`startDirect()` + `dpuSetupLoad()` 成功后正常发布）；
+        - 拔电合盖深睡 `447 s`（7 分 27 秒，`01:23:46 → 01:31:13`，电量 `45% → 44%`，温度 `32.4 °C → 26.9 °C`）开盖干净唤醒并自动恢复 Wi-Fi；
+        - **关键 1:1 收敛实证（彻底消除 `cd88cg14` 迟到帧重唤）**：`[sleep] sleeps=1 lid=1 will=1 woke=1` 精准对应 **`[disp pm] slp=1 wk=1 dcs=98/0 clk=10/10/0 err=0 wk_ms=198`**、**`[panel power] en=1 cuts=1 cold_ups=1 inits=1 init_fail=0 up_ms=56`**、**`[touch] st=4 err=0 wake=1/0/1/1 rc=0 fw=0x13`**；
+        - `[sleep psci] state=0x40000004 att=1 pd=1 inl=0 err=0 src=240 wdt_off=1 wdt_on=1 wdt_rc=0`；
+        - `[wifi sleep] en=2 off=1 on=1`、`[wifi sleep link] m3=1 m3_last=1 lost=0`；
+        - `[dpu layers] mode=3 two_layer_swaps=1226 composed=1226 without=0 last=0`、`[swap stats] validated=13593 flips=13592 latches=13592 retires=13593 blank=1 copy=0`、`[direct scanout] latch>50ms=0 mean=4960us copied=0`；
+        - `[gpu acd] en=1 aoss=0 tries=1 ok=1`、`[gpu ifpc] active=1 gx=0x3 off=3251 ffail=0 irqto=0`、`[gpu dcvs] level=1 failed=0`、`[cpu psci] att=5 pd=5 err=0`。
+    - **后续可选收尾项（可在当前已启动的 `cd88cg15-acd-12g` 上直接推进）**：
+      1. **指纹按需断电 `kern.unixnu_fp_power=1`**（Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
+      2. **干净静置桌面拔电功耗 A/B**：关闭常驻动画应用后测 `bright_save=1 vs 2`、`dpu_layers=3 vs 1`；
+      3. **用户态电池休眠策略**（`scripts/tablet-power-policy.sh --apply`，待用户授权）；
+      4. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；收口后经用户同意再整理新一批上游 PR 并同步 `UniXNU/LLM-Docs`。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
