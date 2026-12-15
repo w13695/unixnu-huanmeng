@@ -137,5 +137,72 @@ class Compare(TempCase):
         self.assertIn('| avg_fps |', report)
 
 
+# As NativeMetal writes it (rust/native-metal-v2-ffi/src/lib.rs, the P0-1 report). {0} to {2} are the frame-correlation fields.
+DUMP = """[NM-PROF-MULTI pid=7 submits=3/3 elided_empty=0] total=1.80ms gap=0.10ms (gmem=0.00ms/0 sys=1.20ms/3 cs=0.30ms/1 csind=0.20ms/1 blit=0.10ms/2 other=0.00ms) draws=30 bar=4
+[NM-PROF pid=7 sub=#10 fence=500] total=0.60ms gap=0.0us (gmem=0.00ms sys=0.60ms cs=0.00ms csind=0.00ms blit=0.00ms other=0.00ms) entries=1 slots=4 draws=10 bar=1{0}
+  #00 SYS+LRZ   512x384  mrt=4 tiles=0  draws=10   c0=f92/UBWCLS ds=f260/TLS bar=1 fl=... fs=9/0i80 W64 LZ ->   600.0 us
+[NM-PROF pid=7 sub=#11 fence=501] total=0.60ms gap=40.0us (gmem=0.00ms sys=0.00ms cs=0.30ms csind=0.20ms blit=0.10ms other=0.00ms) entries=4 slots=8 draws=0 bar=2{1}
+  #00 COMPUTE  5426x1    mrt=0 tiles=0  draws=0    c0=f0/LIN ds=none bar=1 fl=... ->   300.0 us
+  #01 CS_IND     local=8x8x1 direct16B              bar=1 ->   200.0 us
+  #02 BLIT_CBUF  bytes=416 UNALIGN64                  bar=0 ->    60.0 us
+  #03 BLIT_CBUF  bytes=112 mod64ok                    bar=0 ->    40.0 us
+[NM-PROF pid=7 sub=#12 fence=502] total=0.60ms gap=60.0us (gmem=0.00ms sys=0.60ms cs=0.00ms csind=0.00ms blit=0.00ms other=0.00ms) entries=2 slots=6 draws=20 bar=1{2}
+  #00 SYS+LRZ   512x384  mrt=4 tiles=0  draws=12   c0=f92/UBWCLS ds=f260/TLS bar=3 fl=... fs=9/0i80 W64 LZ ->   500.0 us
+  #01 SYSMEM   1024x768  mrt=1 tiles=0  draws=8    c0=f71/LINS ds=none bar=0 fl=... fs=2/0i5 W128 ->   100.0 us
+"""
+NEW_FIELDS = (' present=0 cpu_submit_us=100.0 gpu_ts=1000..12520',
+              ' present=1 cpu_submit_us=200.0 gpu_ts=13288..24808',
+              ' present=1 cpu_submit_us=300.0 gpu_ts=25960..37480')
+
+
+class ProfAttribution(unittest.TestCase):
+    def setUp(self):
+        self.tool = load('parse_nm_prof')
+        self.old = self.tool.parse_dump(DUMP.format('', '', ''))
+        self.new = self.tool.parse_dump(DUMP.format(*NEW_FIELDS))
+
+    def test_kind_totals_and_top_signature(self):
+        result = self.tool.attribute(self.old)
+        self.assertEqual(result['kinds'], {'SYS+LRZ': 1100.0, 'COMPUTE': 300.0, 'CS_IND': 200.0, 'SYSMEM': 100.0, 'BLIT': 100.0})
+        top = result['top'][0]
+        self.assertEqual((top['kind'], top['us'], top['count']), ('SYS+LRZ', 1100.0, 2))
+        self.assertIn('512x384 mrt=4', top['sig'])
+        self.assertEqual(result['gap_us'], 100.0)
+        self.assertEqual([t['count'] for t in result['top'] if t['kind'] == 'BLIT'], [2])
+
+    def test_legacy_dump_marks_missing(self):
+        result = self.tool.attribute(self.old)
+        self.assertEqual(result['latency'], 'missing')
+        self.assertIsNone(result['frames'])
+        self.assertIsNone(result['per_frame_ms'])
+        self.assertEqual(self.tool.attribute(self.old, frames=2)['per_frame_ms']['SYS+LRZ'], 0.55)
+
+    def test_frames_from_present_markers(self):
+        result = self.tool.attribute(self.new, frames=9)
+        self.assertEqual(result['frames'], 2)
+        self.assertEqual(result['frame_gpu_ms'], [1.2, 0.6])
+
+    def test_queue_time(self):
+        # Ticks are 19.2 MHz: the submits start 52.1, 692.1 and 1352.1 us into the GPU clock and were handed over at 100, 200
+        # and 300 us of the CPU clock. The first one waited least, so it fixes the offset between the clocks.
+        latency = self.tool.attribute(self.new)['latency']
+        self.assertEqual(latency['queue_us'], {'p50': 540.0, 'p95': 540.0, 'max': 1100.0})
+        self.assertEqual(latency['exec_us'], {'p50': 600.0, 'p95': 600.0, 'max': 600.0})
+
+    def test_blocking_capture_is_called_out(self):
+        self.assertIn('profiler', self.tool.report(self.tool.attribute(self.old)))
+        deferred = self.tool.parse_dump(DUMP.format(*NEW_FIELDS).replace('elided_empty=0]', 'elided_empty=0] deferred=1'))
+        self.assertNotIn('profiler', self.tool.report(self.tool.attribute(deferred)))
+
+    def test_single_submit_dump(self):
+        text = DUMP.format('', '', '').split('\n', 1)[1]
+        self.assertEqual(len(self.tool.parse_dump(text)['submits']), 3)
+        self.assertIsNone(self.tool.parse_dump(text)['header'])
+
+    def test_empty_dump_is_an_error(self):
+        with self.assertRaises(ValueError):
+            self.tool.parse_dump('nothing here\n')
+
+
 if __name__ == '__main__':
     unittest.main()

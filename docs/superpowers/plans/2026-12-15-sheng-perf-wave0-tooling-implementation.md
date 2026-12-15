@@ -72,9 +72,9 @@
 - Test: `scripts/tests/test_cp2077_perf_tools.py`
 
 **Interfaces:**
-- Produces: `parse_dump(text) -> dict`（`{'header': {...}|None, 'submits': [{'id','fence','total_us','gap_us','present','cpu_submit_us','cpu_done_us','entries':[{'kind','sig','us'}]}]}`，新字段缺失为 `None`）；`attribute(capture, frames=None, top=15) -> dict`（`kinds` 每类累计 µs、`top` 按累计 µs 排序的签名 `[{'sig','kind','count','us'}]`、`gap_us`、`frames`（有 present 标记时取 present 总数，否则用参数）、`per_frame_ms`、`latency`（有 CPU 时刻时：`latency_us = cpu_done - cpu_submit`，`queue_notify_us = latency_us - total_us` 的中位数与 P95；否则 `'missing'`））。签名 = 行内 `->` 之前的文本去掉 `#NN` 序号和多余空格。CLI：`parse_nm_prof.py DUMP [--frames N] [--top N] [--json]`。
+- Produces: `parse_dump(text) -> dict`（`{'header': {...}|None, 'submits': [{'id','fence','total_us','gap_us','present','cpu_submit_us','gpu_start','gpu_end','entries':[{'kind','sig','us'}]}]}`，新字段缺失为 `None`）；`attribute(capture, frames=None, top=15) -> dict`（`kinds` 每类累计 µs、`top` 按累计 µs 排序的签名 `[{'sig','kind','count','us'}]`、`gap_us`、`frames`（有 present 标记时取 present 总数，否则用参数）、`per_frame_ms`、`latency`（有 CPU 提交时刻时：`queue_us` = `gpu_start - cpu_submit` 减去它在本次抓取里的最小值，`exec_us` = GPU 起止差，各给 P50/P95/max；否则 `'missing'`）、`frame_gpu_ms`（按 present 标记切帧））。签名 = 行内 `->` 之前的文本去掉 `#NN` 序号和多余空格。CLI：`parse_nm_prof.py DUMP [--frames N] [--top N] [--json]`。
 
-- [ ] **Step 1:** 测试用合成转储（格式照 `lib.rs` 的 `writeln!`）：`test_kind_totals_and_top_signature`、`test_frames_from_present_markers`（3 个 submit 中 2 个 `present=1` → `frames == 2`）、`test_legacy_dump_marks_missing`（无新字段 → `latency == 'missing'`，`frames is None`）、`test_queue_notify`（submit 100→1100 µs、total 600 µs → queue_notify 400）。
+- [ ] **Step 1:** 测试用合成转储（格式照 `lib.rs` 的 `writeln!`）：`test_kind_totals_and_top_signature`、`test_frames_from_present_markers`（3 个 submit 中 2 个 `present=1` → `frames == 2`）、`test_legacy_dump_marks_missing`（无新字段 → `latency == 'missing'`，`frames is None`）、`test_queue_time`（提交 100/200/300 µs，GPU 起点 1000/13288/25960 tick → 排队 0/540/1100 µs）、`test_blocking_capture_is_called_out`（没有 `deferred=1` 的旧抓取要注明 gap 含剖析器自身的等待）。
 - [ ] **Step 2:** 运行，确认失败。
 - [ ] **Step 3:** 实现。
 - [ ] **Step 4:** 运行通过；对 `UniXNU/out/bench/cd88bu-run4-p01/p01.txt` 跑一次，`kinds` 合计与文件头 `NM-PROF-MULTI`（sys 57.57 ms、cs 27.94 ms）一致。
@@ -129,11 +129,11 @@
 
 **Files:**
 - Modify: `rust/metal-plan/src/batch_builder.rs`（`BatchTelemetryStats` 加 `present_count: u64`；冻结时 `PresentDrawable`/`PresentScanout` 各加一）
-- Modify: `rust/native-metal-v2-ffi/src/lib.rs`（P0-1 行末追加 ` present={} cpu_submit_us={} cpu_done_us={} gpu_ts={}..{}`；多 submit 头追加 ` presents={}`）
+- Modify: `rust/native-metal-v2-ffi/src/lib.rs`（P0-1 行末追加 ` present={} cpu_submit_us={} gpu_ts={}..{}`；多 submit 头追加 ` deferred=1 presents={}`；多 submit 抓取改为最后一个 submit 完成后一次读回，不再逐个等 fence）
 - Test: `metal-plan` 单测
 
 **Interfaces:**
-- Produces：`cpu_submit_us` = 提交后 `g.telemetry.last_submit_ns/1000`，`cpu_done_us` = `nm_v2_wait_fence` 返回后 `start_time.elapsed()`（同一时基，设备创建起）；`gpu_ts` 为 19.2 MHz 原始 tick。Task 3 的解析器按这些名字读。
+- Produces：`cpu_submit_us` 取交给后端之前的 `start_time.elapsed()`；`gpu_ts` 为 19.2 MHz 原始 tick。现有逐个等 fence 的抓取会把提交串行化，`gap` 含剖析器自己的等待，也看不到排队，所以多 submit 抓取要延后读回。Task 3 的解析器按这些名字读。
 
 - [ ] **Step 1:** 写 `present_drawable_counts_in_telemetry`：一个含 `present_drawable` 的计划冻结后 `telemetry.present_count == 1`，不含的为 0。
 - [ ] **Step 2:** 在 Mac mini 上 `cargo test -p metal-plan present_` 失败 → 实现 → 通过。
