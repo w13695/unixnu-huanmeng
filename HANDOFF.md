@@ -478,11 +478,18 @@
         - `[wifi sleep] en=2 off=1 on=1`、`[wifi sleep link] m3=1 m3_last=1 lost=0`；
         - `[dpu layers] mode=3 two_layer_swaps=1226 composed=1226 without=0 last=0`、`[swap stats] validated=13593 flips=13592 latches=13592 retires=13593 blank=1 copy=0`、`[direct scanout] latch>50ms=0 mean=4960us copied=0`；
         - `[gpu acd] en=1 aoss=0 tries=1 ok=1`、`[gpu ifpc] active=1 gx=0x3 off=3251 ffail=0 irqto=0`、`[gpu dcvs] level=1 failed=0`、`[cpu psci] att=5 pd=5 err=0`。
-    - **后续可选收尾项（可在当前已启动的 `cd88cg15-acd-12g` 上直接推进）**：
-      1. **指纹按需断电 `kern.unixnu_fp_power=1`**（Not run on hardware）：验证 Touch ID 解锁及休眠唤醒无回归；
-      2. **干净静置桌面拔电功耗 A/B**：关闭常驻动画应用后测 `bright_save=1 vs 2`、`dpu_layers=3 vs 1`；
-      3. **用户态电池休眠策略**（`scripts/tablet-power-policy.sh --apply`，待用户授权）；
-      4. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；收口后经用户同意再整理新一批上游 PR 并同步 `UniXNU/LLM-Docs`。
+      - **同机 3 项逐一实测收口（2026-12-15，均在当前 `cd88cg15-acd-12g` 实机完成）**：
+        1. **指纹按需断电 `kern.unixnu_fp_power=1`（实机 PASS）**：开启后空载即断 `ldob9`（`powered=0`），调用 `sheng-fp-cli wait-finger 10000` 自动冷通电复位（`resets=1→4`）、稳定按压触发中断并 `capture_image ok!`（无需额外 `sensor-init`）、退出即自动回落 `powered=0`（`edges=2 err=0`）。*（待补充 1 次深睡唤醒后的 `wait-finger` 复验；另已按用户需求落盘指纹系统深度集成初版设计 [`docs/superpowers/plans/2026-12-15-sheng-fingerprint-system-integration-design.md`](docs/superpowers/plans/2026-12-15-sheng-fingerprint-system-integration-design.md) @ `7a7695e`：移除终端 sudo PAM、迁入系统设置 `.prefPane`［侧边栏名称 TBD］、`SFAuthorizationPluginView` 美化锁屏及 `system.privilege.admin` 管理员弹窗。）*
+        2. **干净静置桌面拔电功耗 A/B（`bright_save=1 vs 2`，`dpu_layers=3` + `fp_power=1`，恒定背光 `bl=1562`，`flips=0.02/s`）**：
+           - **A 组（`bright_save=1`，46.4 s）**：稳态两轮电池刷新 `4.134 W` / `4.180 W`，均值 **`4.157 W`**（`-1092 mA`）；
+           - **B 组（`bright_save=2`，96.8 s）**：稳态两轮新鲜刷新 `4.084 W` / `4.045 W`，均值 **`4.065 W`**（`-1076 mA`；首点亮屏前息屏残留 `0.884 W`），与 `bright_save=1` 基本无差（`bright_save=2` 仅在 `framing=1` 动态合成期介入）；
+           - **抓到重大亮屏省电根因线索**：`top`（95.5% idle）与 `ArmCpu` 底层 5 s 差分（`cpu0–2` 空闲 `98.1–98.6%`、`cpu3–6` 空闲 `93.3–95.5%`、`cpu7` 空闲 `96.6%`）均证实整机高度空闲，但 `CpuFreqProbe` 读 `sheng_cpu_idle_mach`（`recount_processor_usage`）持续把 `d1`（`cpu3–6`）误判为 **`53–100%` 忙**，导致 `d1` 被死钉在 **`2707 MHz`**（偶发降到 `1401–1536 MHz` 立刻报 `busy=983–1000` 弹回）、`l3=1804 MHz`、`mem_bcm tier=1–2`、`brightQuiet` 永不进入。修复该 `busy_pm` 误报预计可显著拉低静置亮屏功耗。
+        3. **用户态电池休眠策略 + 自动空闲深睡（实机 100% PASS）**：用户授权应用 `pmset -b sleep 5 displaysleep 2 powernap 0 tcpkeepalive 0`（恢复 `bright_save=1`），`scripts/tablet-power-policy.sh --check` 4/4 `ok`（退出码 `0`）；随后完整拔电静置，实测自动从 2 分钟息屏进入 **5 分钟自动空闲深睡（`'Idle Sleep':TCPKeepAlive=disabled`）持续 `1,091 s`（18 分 11 秒，`03:33:08 → 03:51:19`）**，电量 **`30% → 30%`**（零掉百分比），温度 `24.4 °C`，电源键干净唤醒（`[sleep] sleeps=2 lid=1 pwr=1 will=3 woke=3`、`[sleep psci] state=0x40000004 att=2 pd=2 err=0 src=513 wdt_off=2 wdt_on=2`、`[panel power] cuts=3 cold_ups=3 inits=3 init_fail=0 up_ms=54`、`[wifi sleep link] m3=3 m3_last=1 lost=0`、`[cpu psci] att=285 pd=285 err=0`、`[dpu layers] 4096/4097`、`[touch] wake=10/0/10/10 err=0`、`[gpu ifpc] off=43687 ffail=0`）。
+    - **下一步高价值候选**：
+      1. **深挖并修复 `CpuFreqProbe` 误报 `d1 busy_pm=53–100%` 导致静置亮屏钉死 `2707 MHz / 4.1 W`**（高收益亮屏续航突破口）；
+      2. **整理并推送新一轮上游 PR 批次**（2 层 DPU 硬件光标 + 64 槽位 CAS、`ShengDisplayStandby`/`ShengPanelPower` 加固、macOS 27.3 Apps 列表修复 + `porting-record.py check` + `UniXNU/LLM-Docs` 同步，待用户同意）；
+      3. **立项实施指纹系统深度集成**（按 `docs/superpowers/plans/2026-12-15-sheng-fingerprint-system-integration-design.md` 先定侧边栏名称再按 T2 分阶段推进）；
+      4. **保持 `kern.unixnu_disp_dfps=0`** 与 **不默认启用 `0x41000044`**；顺手补 1 次深睡唤醒后 `wait-finger` 复验即可评估 `fp-idle-power=1` 默认化。
 
 计划见 [`docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md`](docs/superpowers/plans/2026-12-13-sheng-todo3-and-dpu-layers.md)，设计出自 Wave C 计划第 5 节。
 
