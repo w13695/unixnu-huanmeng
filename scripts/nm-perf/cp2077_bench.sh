@@ -1,5 +1,6 @@
 #!/bin/zsh
-# cp2077_bench.sh <label> [--cool <gpu_c>] [--prof-at <seconds>]... [--sample <seconds>] [--ambient <c>] [VAR=VALUE ...]
+# cp2077_bench.sh <label> [--cool <gpu_c>] [--prof-at <seconds>]... [--sample <seconds>] [--ambient <c>]
+#                 [--pre <command>] [VAR=VALUE ...]
 #
 # --cool <gpu_c>: first quit Activity Monitor, then wait (up to 20 min) with the display held on and idle until
 # the GPU reads below <gpu_c> °C. The display is not put to sleep: waking it lands on the lock screen, whose
@@ -30,6 +31,8 @@
 #
 # --ambient <c>: the room temperature, only noted in telemetry.txt.
 #
+# --pre <command>: run this on the tablet before the game starts; the run is given up if it fails.
+#
 # Every command goes over one SSH connection: a handshake per command raises the CPU clocks of what is being measured.
 # The SSH key, account and address come from UniXNU/out/ssh/ (see UniXNU/local-tools/tablet-ssh.py) of the main checkout, also when
 # this script runs from a worktree; UNIXNU_WORKSPACE names another checkout.
@@ -37,12 +40,13 @@ set -u
 HERE=${0:A:h}
 ROOT=${UNIXNU_WORKSPACE:-${"$(git -C $HERE rev-parse --path-format=absolute --git-common-dir)":h}}
 SSHDIR=$ROOT/UniXNU/out/ssh
-LABEL=${1:?usage: cp2077_bench.sh <label> [--cool <gpu_c>] [--prof-at <s>]... [--sample <s>] [--ambient <c>] [VAR=VALUE ...]}
+LABEL=${1:?usage: cp2077_bench.sh <label> [--cool <gpu_c>] [--prof-at <s>]... [--sample <s>] [--ambient <c>] [--pre <command>] [VAR=VALUE ...]}
 shift
 PROF_ATS=()
 COOL=0
 SAMPLE=0
 AMBIENT=
+PRE=
 ENVS=()
 while (( $# )); do
   case $1 in
@@ -50,6 +54,7 @@ while (( $# )); do
     --cool) COOL=$2; shift 2 ;;
     --sample) SAMPLE=$2; shift 2 ;;
     --ambient) AMBIENT=$2; shift 2 ;;
+    --pre) PRE=$2; shift 2 ;;
     *=*) ENVS+=("$1"); shift ;;
     *) print -u2 "unknown argument: $1"; exit 2 ;;
   esac
@@ -136,7 +141,8 @@ SWAPPED=1
 t "cd \"$CDPR\" && cp -p UserSettings.json.bench-1024 UserSettings.json" || { print -u2 'could not set the benchmark settings'; exit 1 }
 t '/usr/bin/caffeinate -u -t 2; sleep 5'
 BEFORE=$(t "ls -1 \"$CDPR/benchmarkResults\" | sort | tail -1")
-{ print "label=$LABEL envs=${ENVS[*]} prof_at=${PROF_ATS[*]} sample=$SAMPLE ambient=${AMBIENT:-unknown}"; print '== PRE'; telemetry
+[[ -n $PRE ]] && { t "$PRE" || { print -u2 "the command before the run failed: $PRE"; exit 1 } }
+{ print "label=$LABEL envs=${ENVS[*]} prof_at=${PROF_ATS[*]} sample=$SAMPLE ambient=${AMBIENT:-unknown} pre=${PRE:-none}"; print '== PRE'; telemetry
   print '== SETUP'; t 'uname -v; sysctl -n kern.bootargs; sysctl -n kern.unixnu_cpufreq' } > $OUT/telemetry.txt
 
 ENVSTR=

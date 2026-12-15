@@ -54,7 +54,7 @@ esac
 }
 # Writes a capture when triggered, and the benchmark result after $GAME_SECONDS.
 FAKE_GAME = r'''#!/bin/zsh
-zmodload zsh/zselect
+zmodload zsh/zselect zsh/datetime
 print $$ > $FAKE/game.pid
 cmp -s "$FAKE/home/CDPR/UserSettings.json" "$FAKE/home/CDPR/UserSettings.json.bench-1024" && print yes > $FAKE/ran-with-bench-settings
 done=0
@@ -64,7 +64,7 @@ while true; do
     print "[NM-PROF pid=$$ sub=#1 fence=$SECONDS] total=0.10ms gap=0.0us (sys=0.10ms) entries=1 slots=2 draws=1 bar=0\n  #00 SYSMEM 8x8 mrt=1 -> 100.0 us" > $FAKE/tmp/nm_prof_dump_$$.txt
   fi
   if (( !done && SECONDS >= GAME_SECONDS )); then
-    R="$FAKE/home/CDPR/benchmarkResults/benchmark_2"; mkdir -p $R; cp $FAKE/result/* $R/; done=1
+    R="$FAKE/home/CDPR/benchmarkResults/benchmark_$EPOCHSECONDS"; mkdir -p $R; cp $FAKE/result/* $R/; done=1
   fi
   zselect -t 5
 done
@@ -145,7 +145,7 @@ class Bench(FakeTablet):
         self.assertIn('"over50_pct": 0.0', (out / 'metrics.json').read_text())
         self.assertIn("mem_bcm_tier: {'1': ", (out / 'samples-summary.txt').read_text())
         telemetry = (out / 'telemetry.txt').read_text()
-        self.assertTrue(telemetry.startswith('label=run1 envs= prof_at=1 3 sample=2 ambient=24\n== PRE\n'))
+        self.assertTrue(telemetry.startswith('label=run1 envs= prof_at=1 3 sample=2 ambient=24 pre=none\n== PRE\n'))
         self.assertIn('gpu-acd=1', telemetry)
         self.assertEqual((self.fake / 'ran-with-bench-settings').read_text(), 'yes\n')
         self.assertEqual((self.settings / 'UserSettings.json').read_text(), 'mine')
@@ -173,6 +173,38 @@ class Bench(FakeTablet):
         done = self.bench('run1')
         self.assertEqual(done.returncode, 2)
         self.assertIn('UNIXNU_WORKSPACE', done.stderr)
+
+
+class Matrix(FakeTablet):
+    def matrix(self, *args):
+        return subprocess.run([PERF / 'cp2077_matrix.sh', *args], env=self.env, text=True, capture_output=True, timeout=240)
+
+    def test_dry_run_order(self):
+        done = self.matrix('m', '--a', 'X=1', '--b', 'X=2 Y=3', '--reps', '3', '--dry-run')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        runs = [line.split() for line in done.stdout.splitlines() if 'cp2077_bench.sh' in line]
+        self.assertEqual([run[1] for run in runs], ['m-a1', 'm-b1', 'm-b2', 'm-a2', 'm-a3', 'm-b3', 'm-s-01'])
+        self.assertTrue(all('--cool 50' in ' '.join(run) for run in runs[:6]))
+        self.assertNotIn('--cool', runs[6])
+        self.assertEqual((runs[0][-1:], runs[1][-2:], runs[6][-1:]), (['X=1'], ['X=2', 'Y=3'], ['X=1']))
+        self.assertFalse((self.fake / 'ssh.log').exists())
+
+    def test_single_group_is_a_baseline(self):
+        done = self.matrix('m', '--reps', '3', '--sustain-min', '0', '--dry-run')
+        runs = [line.split()[1] for line in done.stdout.splitlines() if 'cp2077_bench.sh' in line]
+        self.assertEqual(runs, ['m-a1', 'm-a2', 'm-a3'])
+
+    def test_runs_and_reports(self):
+        self.env['GAME_SECONDS'] = '2'
+        done = self.matrix('m', '--b', 'X=2', '--b-pre', 'echo b >> /tmp/pre.log', '--reps', '1', '--cool', '0', '--sustain-min', '0.05',
+                           '--sustain-group', 'b', '--sample', '0')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        report = (self.run_dir('m-matrix.md')).read_text()
+        self.assertIn('**B against A: insufficient**', report)
+        self.assertIn('Sustained', report)
+        self.assertNotIn(str(self.workspace), report)
+        # Before B's short run and before the sustained phase of B.
+        self.assertEqual((self.fake / 'tmp/pre.log').read_text(), 'b\nb\n')
 
 
 if __name__ == '__main__':

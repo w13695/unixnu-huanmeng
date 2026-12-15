@@ -130,6 +130,13 @@ class Compare(TempCase):
         temps = self.tool.read_start_temps(write_run(self.root / 'r', [50] * 4, start_gpu=44.8))
         self.assertEqual(temps, {'gpu': 44.8, 'cpu7': 50.3, 'battery': 30.5})
 
+    def test_series_lists_runs_in_order(self):
+        runs = [write_run(self.root / 's1', [50] * 20, 45.0), self.root / 's2', write_run(self.root / 's3', [60] * 20, 71.0)]
+        lines = self.tool.series_report('Sustained', runs).splitlines()
+        self.assertEqual([line.split(' | ')[0] for line in lines[-3:]], ['| s1', '| s2', '| s3'])
+        self.assertIn('71.0', lines[-1])
+        self.assertIn('no result', lines[-2])
+
     def test_report_has_no_paths(self):
         runs = [write_run(self.root / f'r{i}', [50] * 20) for i in range(3)]
         report = self.tool.report([('A', self.tool.group_stats(runs)), ('B', self.tool.group_stats(runs))])

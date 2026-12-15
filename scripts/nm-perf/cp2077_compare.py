@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare groups of cp2077_bench.sh runs and apply the acceptance gates of the sustained-performance plan.
 
-Usage: cp2077_compare.py --group NAME=DIR[,DIR...] --group NAME=DIR[,DIR...] [--json]
+Usage: cp2077_compare.py --group NAME=DIR[,DIR...] --group NAME=DIR[,DIR...] [--series NAME=DIR[,DIR...]] [--json]
 
 The first group is the baseline. For every metric it prints the median and the range of each group, then one verdict
 per other group (docs/superpowers/plans/2026-12-15-sheng-cpu-gpu-sustained-performance-plan.md, section 3):
@@ -13,6 +13,8 @@ per other group (docs/superpowers/plans/2026-12-15-sheng-cpu-gpu-sustained-perfo
   insufficient  fewer than 3 usable runs in one of the groups
   inconclusive  the groups started at different GPU temperatures (medians more than 3 C apart, or not recorded) or did not render
                 at one common size
+
+--series prints the runs of a sustained phase one by one, in the order given, with the temperature each started from.
 
 A directory without frames.csv (a run that was cut short) is left out and listed, never counted as 0 FPS. The report
 holds labels and figures only, no paths, so it can go into the repository; the run directories cannot.
@@ -58,15 +60,20 @@ def spread_of(values):
             'spread': round(max(values) - min(values), 2)}
 
 
+def run_result(run):
+    """The frame figures of a run, or None when it left no usable frames.csv and summary.json."""
+    try:
+        result = frames.summarise(run)
+    except (OSError, ValueError, KeyError):
+        return None
+    return result if result['p50_ms'] else None
+
+
 def group_stats(run_dirs):
     results, temps, skipped = [], [], []
     for run in run_dirs:
-        run = Path(run)
-        try:
-            result = frames.summarise(run)
-        except (OSError, ValueError, KeyError):
-            result = None
-        if not result or not result['p50_ms']:
+        result = run_result(run)
+        if not result:
             skipped.append(str(run))
             continue
         results.append(result)
@@ -128,6 +135,19 @@ def report(groups):
     return '\n'.join(lines)
 
 
+def series_report(name, run_dirs):
+    metrics = ('avg_fps', 'low1_fps', 'tail_fps', 'p95_ms', 'p99_ms', 'over33_pct', 'over50_pct')
+    lines = [f'## {name}', '', '| run | start GPU C | ' + ' | '.join(metrics) + ' |', '| --- |' + ' ---: |' * (len(metrics) + 1)]
+    for run in run_dirs:
+        result = run_result(run)
+        if not result:
+            lines.append(f'| {Path(run).name} | no result |' + ' |' * len(metrics))
+            continue
+        start = read_start_temps(run)['gpu']
+        lines.append(f"| {Path(run).name} | {'missing' if start is None else start} | " + ' | '.join(str(result[m]) for m in metrics) + ' |')
+    return '\n'.join(lines)
+
+
 def group_arg(text):
     name, separator, runs = text.partition('=')
     if not separator or not name or not runs:
@@ -138,6 +158,7 @@ def group_arg(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--group', type=group_arg, action='append', required=True, metavar='NAME=DIR[,DIR...]')
+    parser.add_argument('--series', type=group_arg, metavar='NAME=DIR[,DIR...]')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     groups = [(name, group_stats(runs)) for name, runs in args.group]
@@ -146,6 +167,8 @@ def main():
                           'verdicts': {name: verdict(groups[0][1], stats) for name, stats in groups[1:]}}))
     else:
         print(report(groups))
+        if args.series:
+            print('\n' + series_report(*args.series))
 
 
 if __name__ == '__main__':
