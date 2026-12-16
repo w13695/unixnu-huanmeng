@@ -14,6 +14,41 @@
 
 ## 当前状态与最近里程碑
 
+### 0-macos27-seven-fixes-20261216. 7 项 macOS 27.3 日用永久修复全部落地并独立主机验测通过（Not run on hardware，全部本地提交未推送，2026-12-16）
+
+- **查重（查过，没有）**：`UniXNU/NativeMetal`（含 `upstream/main @ aaaa1f9`）、`UniXNU/UniXNU`、`UniXNU/UniXNU-sheng`、`UniXNU/AppleKeyStoreState`（含 PR #1/#2）与 `UniXNU/LLM-Docs` 均检索确认无现成修复。
+- **7 项根因、改动与主机验证证据（均经独立复审与主机测试通过，全部 `Not run on hardware`）**：
+  1. **三指左右切屏容错与自动复位（`UniXNU` `f168888d`）**：
+     - **实机根因**：全新 `data-reset=2` 首次进桌面时 `Dock` 早于 `ByHost/.GlobalPreferences` 写入启动，导致 `SpaceSwapSystemGesture` 仅注册 `eventSource: touch`（缺 `trackpad`）；实机 `killall Dock` 后立即恢复为 `trackpadAndTouch`。
+     - **改动**：`UniXNU/scripts/session-restorer/{SessionRestoreCore.h,sheng-session-restorer.m}` 新增纯 C 可测策略 `sr_trackpad_gesture_plan()` 与 `sr_run_trackpad_gesture_heal()`：仅在手势键缺失时补写默认值 `2`（绝不覆盖用户显式配置的 `0`/`1`）、发分布式通知、监听手势变更通知（零轮询、零 TCC、保持 `-Wl,-no_inits`），在 `Dock` 早于手势偏好启动时执行带防循环守卫（按 `sessionKey + dockPid`）的单次安全 `Dock` 复位，并新增 `--repair-trackpad-gestures` 手动复位入口与 `--status` 遥测。
+     - **验证**：`python3 UniXNU/scripts/check-session-restorer-runtime-host.py` 退出码 `0`（`184/184` + `145/145` ASan/UBSan `-Werror`、`arm64e CDHash=d7dfc537c149356311f086b0cdcc3ca94874bbf2`）。
+  2. **Apple Music 歌词页彩色条纹花屏（`NativeMetal` `a883938`）**：
+     - **根因**：`bd92010` 对 `MTLHeap` 中仅计算（`!isRt && isStorage`）纹理启用 `NM_LAYOUT_UBWC_4`，叠加 `31a23c6` 重叠别名范围跳过 CPU `0xFF` flag 初始化且 `batch_builder.rs` GPU flag 清洗仅覆盖 `isRt` 渲染附件；`MediaCoreUI` 调用 `MPSImageGaussianBlur` 时 7 张 `RGBA16Float` 中间纹理在同 CB 内 `makeAliasable` 复用，使 `T4`（`0x05000`）/ `T7`（`0x0A000`）的 UBWC flag 平面落进 `T1` 原始 FP16 像素区，经 `stib`/`sam` 误解为压缩头并在 16× 放大与 3D LUT 扭曲后形成霓虹彩虹等值条纹。现网 `1c59d40` 可直接用 `NATIVE_METAL_DISABLE_HEAP_CS_ONLY_UBWC=1` 免重编复验。
+     - **改动**：`NativeAdrenoMetalV2.mm` 新增 `nm_v2_heap_cs_only_ubwc_allowed()` 默认 `NO`，使计算专用 `MTLHeap` 纹理回退 `NM_LAYOUT_TILED_6_3`（保留 `isRt` 堆纹理 `UBWC_4` 及 `NATIVE_METAL_DISABLE_HEAP_CS_ONLY_UBWC=0` 显式开关）；`nmv2_objc_runtime_test.mm` 补 `test_heap_cs_only_tiled63_mps_aliasing_and_opt_in`。
+     - **验证（`macmini`）**：`-O2 -fno-exceptions -fno-objc-exceptions -Werror` 编译通过且零异常 stub；`nmv2_objc_runtime_test` 新旧堆/UBWC/深度测试全绿。
+  3. **CoreFP `.so` 本地构建默认打包（工作区 `scripts/build-image-variants.sh`）**：
+     - **改动**：`scripts/build-image-variants.sh` 在存在 `UniXNU/.cache/corefp/libCoreFP.so` 时默认自动导出 `UNIXNU_COREFP_LOCAL_DIR`（支持 `UNIXNU_INCLUDE_COREFP=0` 退出、`=1` 缺失即报错、显式覆盖与 `:A` 路径解析；`scripts/build-nm-image.sh` 保留为纯 NativeMetal A/B 基线未改）；新增 `scripts/tests/test_build_image_variants_corefp.py`。
+     - **验证**：`zsh -n scripts/build-image-variants.sh` OK；`unittest` `9/9` PASS。
+  4. **Command Line Tools `/Library/Apple` 内核期永久实目录化（`UniXNU` `7640e07f`）**：
+     - **根因**：`data.dbr` 将 `/Library/Apple` 设为指向只读根卷的符号链接，导致 PackageKit 建不出安装沙箱报 `PKInstallErrorDomain Code=100`；直接打进 `data.dbr` 会膨胀 ~53 MB 超出 200 MiB `payload.img` 上限。
+     - **改动**：新增 `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-materialize-library-apple.patch`（接入 `patches/xnu/series`，在 `native_owner_macos_data_prepare()` 经 `vfs_context_kernel()` 运行于 `launchd` 启动之前，绕开用户态 SIP 而不改 `SECURITY_READ_ONLY_LATE csr_config`）：若已是真目录则立即跳过；若是符号链接则无递归 `kalloc_data` BFS 将 `/System/Library/Templates/Data/Library/Apple` 完整复制到 `Apple.copy`（保留内部符号链接、`uid/gid/mode`、`com.apple.rootless` xattr、脱壳 `UF_COMPRESSED`、自底向上设 `SF_RESTRICTED`），`RENAME_SWAP` 原子切换，失败自动回滚保留原链接；支持 `materialize-library-apple=0` 关闭；**`__DATA = 0 B`**、**`__TEXT,__cstring = 0 B`**、`__TEXT,__text = 4,424 B`、`payload.img` `+0 B`。新增 `UniXNU/tests/macos/test_materialize_library_apple.py`。
+     - **验证**：全量 185 个 XNU 补丁（含 35 个 `kern_exec.c`、10 个 `vfs_syscalls.c`）在原版 `xnu-12377.121.6` 零 fuzz 干净打上；`arm64e -O2 -Weverything -Werror` 0 告警；`test_materialize_library_apple.py` `3/3`（ASan/UBSan + 真 `renamex_np(RENAME_SWAP)` + 10 路故障注入回滚）与 `test_macos27_*.py` `14/14` PASS。
+  5. **`Weather.app` / `VFX.framework` 缺失特性补齐（`NativeMetal` `2284059` + `a883938`）**：
+     - **AIR-to-NIR（`2284059`）**：实现 `air.amplification_id`（`0`）与 `air.amplification_count`（`1`），并补齐扫描 599 个 `VFX.framework` 着色器发现的另两处真实阻塞（图形阶段 `DeviceBuffer == nullptr` via `nir_get_ssbo_size`/`resinfo.b`，以及指针期望值 `air.atomic.{global,local}.cmpxchg.weak.i32` + 写权限提升）；`VFX` 17/17 `amp_id`（含 `custom_mesh_vert`）、`WeatherUI` 26/26、`WeatherMaps` 11/11、`ForegroundEffectShaders` 5/5 全部编出合法 A740 IR3。
+     - **多级 mip `NM_LAYOUT_TILED_6_3` 深度/模板（`a883938`）**：严格对齐 Mesa `85fda3b36405` `fd6_layout.c`/`fd6_view.cc`（`tile_all = true`、`A6XX_TEX_MEMOBJ_3_TILE_ALL`、`MIPLVLS`、`D32F_S8` 独立 S8 mip 金字塔、`mips == 1` 逐位一致；GMEM/SYSMEM 按 mip/slice 拆分 `D32F` + `X32_Stencil8` 附着；LRZ 槽位按 `stride_bytes` 隔离；覆盖 `MTLHeap`/视图/blit/`replaceRegion:`）。
+     - **验证（`macmini`，Rust 1.99.1）**：`test_corpus_parse`（649 VFX + 42 Weather）、`test_air_v6_unit`（ASan/UBSan）、C11 头文件、`verify_schemas.py`、`pm4_a740_test`（ASan/UBSan）、`metal-plan` `50/50`、`native-metal-v2-ffi` `40/43`（0 新增回归，仅存量 3 项）、`nmv2_objc_runtime_test` 全绿。
+  6. **双系统统一 `UEFI-sheng` 下 macOS 物理内存恢复（`../sharkywoa-sheng-adaptive/UEFI-sheng` `feat/macos-win11-dualboot @ 64e3bc7`，AGPL-3.0 仅限本机个人构建、绝不提上游 PR）**：
+     - **实机根因（0 B 误差）**：实机 `hw.memsize = 10,569,191,424 B`（`9.843 GiB`）比旧单系统 reclaim UEFI（`11,232,112,640 B` = `10.461 GiB` / 十进制 `11.23 GB`）少 **`632.2 MiB`**，系 `SharkyWoA/UEFI-sheng/Library/MemoryMapLib/MemoryMapLib.c` 低端三处裁切（`0xE7CB0000..0x100000000`、256 MiB `Kernel`、PR #11 Demura/DBI/rmtfs），外加 `darwinboot-memory-outside` 16 槽被已排除的 `0x880000000` 占去 1 槽、以及无 ramdisk 独立启 `UEFI-sheng.img` 时 `DarwinBoot.c:1282` 误关 `OutsideBootServices`（`-134 MiB`）。
+     - **改动（方案 A，Windows 11 零改动）**：`MemoryMapLib.c` 保持逐字节不变（Windows 11 `10.7 GiB` 与 8/12/16/24 GiB 动态适配不受任何影响）；仅在 `ThirdParty/DarwinBootPkg/Driver/{LoaderInputs.h,DarwinBoot.c}` 增加基于实时 ABL FDT 裁剪的 `DarwinReleaseOutsideShengFdtReclaim()`（开关 `outside-fdt-reclaim=0`）、`DarwinAdtFindOutsideKept()` 预过滤与 `DarwinAllowOutsideBootServices()` 修复；主机流水线仿真 `10.43–10.46 GiB`（`+656..688 MiB`）。
+     - **验证**：`tests/test_darwinboot_reclaim_host.py`（ASan/UBSan 8 组全过）、`tests/test_memory_map_host.py`、`test_sharky_menu_host.c` 12/12 与 EDK2 AArch64 ELF / CLANGPDB COFF 编译（`-O2 -Wall -Wextra -Werror`）全绿。
+  7. **相册一直卡在 “Syncing with iCloud” 永久修复（`AppleKeyStoreState` `d7e4541`、`UniXNU` `e6fb70c9`、`UniXNU-sheng` `74ab5d6`）**：
+     - **实机根因**：`dasd` 启动查 `MKBGetDeviceLockStateInfo(@{"DeviceHandle": @(6)})`（`MobileKeyBag` 取反为 `AKSHandle.systemKeychain = -6`），但 `AppleKeyStoreState` `isPerUserBag()` 判 `bag < -3` 误将其当用户 keybag 返回 `kIOReturnNotFound`，导致 `dasd` 永久停在 `classCLocked == 1`，以 `Decision: AMNP` 拒绝全部 `cloudphotod` / `CloudKit.SyncEngine` / `photolibraryd` / `BiomeStorage` `ClassC` 后台任务。
+     - **改动**：`NativeKeyStoreEvents.cpp` 放行 `kSystemKeychainHandle = -6`（继续保持 `-4/-5/-7/-501` 返回 `kIOReturnNotFound`，不破坏 `LocalAuthentication` 密码验证），`UniXNU-sheng/package/KeyStoreProbe.cpp` 对齐 `user_calls` 过滤（`__DATA +0 B`），补单测。
+     - **验证**：`test_closed_boundary.py` 与 `check-aks-diag-export-host.py` ASan/UBSan `-Werror` 全绿；`__DATA +0 B`。
+- **下一步（每步均须用户当次同意）**：
+  1. 若用户准备构新镜像验证：挂外置盘（`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`）并挂载 OS 映像至 `/tmp/unixnu-os-26C5035r`，重编 `UniXNU` 内核（检验 `kernel-segment-slack.py`）+ `payload`（将自动带入 CoreFP `.so`、`NativeMetal` `a883938`、`session-restorer` `f168888d`、`AppleKeyStoreState` `d7e4541`、`/Library/Apple` 内核补丁 `7640e07f`），以及按需推送 `UEFI-sheng` `64e3bc7` 跑云端 CI 产出新版 `UEFI-sheng.img`。
+  2. 在 Windows 11 中运行 `2-Finalize-MacOS-Persistent.bat` 去掉 `winesp:\EFI\UniXNU\unixnu.toml` 的一次性 `data-reset=2`（若要验证全新 `data-reset=2` 下的 `/Library/Apple` 与首次手势自愈则另行决策），再经用户授权 `fastboot boot` 上机逐项实测。
+
 ### 0-todo-dualboot-power-and-autologon-20261216. 待办 TODO：macOS 关机/重启 `sdam48` fastboot 陷阱 & Windows 镜像双登录项（已定位，待修，2026-12-16）
 
 - **TODO 1 — macOS 关机/重启后被拉进 fastboot（`UniXNU-sheng` `SDAM 0x7100:0x48` + 看门狗）**：
