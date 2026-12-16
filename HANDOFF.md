@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-16
+更新时间：2026-12-17
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -52,12 +52,19 @@
        - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-safe-12g.img`（`210,919,424 B`，SHA-256 `f0f405541a87543e5ace50c6eb6fde693244a30a92c072f2b1dc1b298ac7de4e`，参数 `985` 字符）；
        - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-acd-12g.img`（`210,919,424 B`，SHA-256 `d168f7579102ec36a788ff09e864f6d360c53133f9519cd9e456d12618791936`，参数 `995` 字符）。
      - **双系统免清盘更新包**：已导出至外置盘 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg18/`（9/9 `SHA256SUMS.txt` 校验 OK；`1-Update-MacOS-Payloads-cd88cg18.bat` 仅更新 `S:\EFI\UniXNU\Payloads\`，保留已去掉 `data-reset=2` 的持久化 `unixnu.toml` 与 Windows 11）。构建盘已通过 `diskutil verifyVolume` 并与 OS 映像一并干净卸载。
-  2. **`UEFI-sheng` `64e3bc7` 云端 CI 已通过并下载审计（2026-12-16 23:21，经用户批准推送 `feat/macos-win11-dualboot`，Not run on hardware）**：
+  2. **`UEFI-sheng` `64e3bc7` 云端 CI 已通过并下载审计（2026-12-16 23:21，经用户批准推送 `feat/macos-win11-dualboot`；Windows 11 已上机确认 `10.7 GiB`）**：
      - CI Run：`49830193293`（`success`，`3m52s`）；
      - 静默日常版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-64e3bc7/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（`1,081,344 B`，SHA-256 `4e41acb5d965841666550c16302d416bd63ef4ce817f2979a03764e562555d41`，Android bootimg v4）；
      - 诊断日志版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-64e3bc7/uefi-sheng-artifacts/out_uefi/UEFI-sheng-test.img`（`1,085,440 B`，SHA-256 `cf2b43e083e7edfac4d697a64fbc1ca6d4353eafb0ff1a09d4f7f16425388754`）；
      - 离线解包 FV 已核实含 `outside-fdt-reclaim=0`、`darwinboot-memory-outside-kept` 与 `fdt-reclaim=` 字符串。
-  3. **待上机验证（每步 `fastboot boot` / `fastboot flash` 均须用户当次同意）**：先用无损 `fastboot boot` 验证新版 `UEFI-sheng.img`（`64e3bc7`）同时正常启动 Windows 11（`10.7 GiB`）与持久化 macOS 27.3（`hw.memsize ~10.45–10.51 GiB`），确认无误后再考虑刷入 `boot_a`。
+  3. **2026-12-17 00:44 实机只读核查结论**：
+     - 00:34 单次 `fastboot boot UEFI-sheng.img (64e3bc7)` 先验证 Windows 11（实机任务管理器确认 `10.7 GiB` 正常）后重启进 macOS，已回落至 `boot_a` 旧版 `d834f74`（`/chosen/darwinboot-memory-outside` 第 16 项仍为 `0x0880000000+0x38700000`，`hw.memsize = 9.843 GiB`；且在主机用真实 `kernel.macho.adt` 实测 `64e3bc7` 的 `DarwinAdtFindOutsideKept()` 准确返回 `[0] 0xd0000000+0x11000` 与 `[1] 0x880000000+0x280000000`，排除代码失效）。
+     - 同次 macOS 启动加载的 `winesp:\EFI\UniXNU\Payloads\kernel.macho.gpuaddon` 仍为旧版 `17,815,368 B`（415 项、`1c59d40`、`libCoreFP.so` 缺失致 `MusicBridge` 回退 8 kHz 静音占位流），证实旧载荷尚未覆盖成功。已加固外置盘 `1-Update-MacOS-Payloads-cd88cg18.bat`（清属性、显式校验 `kernel.macho.gpuaddon == 38166280` 字节与 `wn8030_mcu.bin == 82524` 字节后再提示 `[SUCCESS]`）。
+  4. **Item 8 — 小米磁吸键盘（Nanosic WN8030，`QUP2 SE1 0x00884000`）UEFI 启动菜单驱动（`../sharkywoa-sheng-adaptive/UEFI-sheng` `feat/macos-win11-dualboot @ 819961e`，本地提交未推送，Not run on hardware）**：
+     - **架构与硬件安全**：零 libc / 零堆裸机轮询驱动 `Include/ShengWn8030Kbd.h` + `Include/ShengAutoBoot.c` + `Include/SharkyBootMenu.h`，复核 `MemoryMapLib.c` 已映射全部 5 块 MMIO（未改 `MemoryMapLib.c`），使用 `cmd-db` 直接 4 字节对齐读 + RPMh active TCS 2（不与 `ShengPcie0Dxe` TCS 0 冲突）+ GCC `QUP2 SE1` 19.2 MHz DFS + TLMM（先读霍尔 `GPIO 171/172` 无键盘 0 ms 跳过、`GPIO 62` 仅 `RAW_STATUS_EN=1`/`INTR_ENABLE=0` 不触发 GIC SPI 208）+ 纯 FIFO GENI I2C 轮询（**0 次 `apps_smmu` 访问**）。运行时从 ESP `\EFI\SharkyWoA\wn8030_mcu.bin`（回退 `\EFI\UniXNU\wn8030_mcu.bin`）动态加载并校验 `NANO IC` 头与校验和，仓库零专有固件。进任何系统（Windows 11 / macOS / HyperOS / Fastboot / 关机）或任一步失败均无条件执行 `ShengWn8030Shutdown()` 冷复位还原；无菜单自动启动 0 ms 跳过；底部快捷键提示按 `KeyboardReady` 在键鼠/音量键两套提示间自适应切换。
+     - **主机与交叉编译验证（经独立复审 `Not run on hardware`）**：与 `UniXNU-sheng/package/Wn8030.c` 在本地 `MCU_Upgrade.bin`（`82,524 B`）上做线协议差分比对逐字节一致（`DIFF_PARITY_OK`）；`tests/test_wn8030_uefi_host.py`（ASan/UBSan + `aarch64-unknown-none-elf` & `aarch64-unknown-windows-msvc` `-O2 -Wall -Wextra -Werror` 零意外未定义符号）、全量 `ShengAutoBoot.c` 对 `Mu_Basecore` 交叉编译（新函数栈帧 ≤ 1024 B 零 `__chkstk`）、`test_memory_map_host.py`、`test_darwinboot_reclaim_host.py` 与 `test_sharky_menu_host.c` 12/12 全绿。
+     - **外置盘部署**：已将本地 `MCU_Upgrade.bin` 复制到外置盘 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg18/EFI/SharkyWoA/wn8030_mcu.bin`（`82,524 B`，不入任何 git 仓库），并集成进 `1-Update-MacOS-Payloads-cd88cg18.bat` 与独立脚本 `2-Install-WN8030-Keyboard-Firmware.bat`。
+  5. **待用户授权的下一步**：① 确认推送 `UEFI-sheng` `feat/macos-win11-dualboot`（`819961e`）触发云端 CI 编译整合 `64e3bc7` + `819961e` 的新版 `UEFI-sheng.img`；② 在 Windows 11 跑加固后的 `1-Update-MacOS-Payloads-cd88cg18.bat` 同步 `cd88cg18` 载荷（`38166280 B`）与 `wn8030_mcu.bin`（`82524 B`）；③ 经用户当次同意 `fastboot boot` 新版 `UEFI-sheng.img` 实机验收磁吸键盘菜单 + macOS 27.3 全部 7 项修复 + Windows 11 交接，全部通过后再考虑刷入 `boot_a`。
 
 ### 0-todo-dualboot-power-and-autologon-20261216. 待办 TODO：macOS 关机/重启 `sdam48` fastboot 陷阱 & Windows 镜像双登录项（已定位，待修，2026-12-16）
 
