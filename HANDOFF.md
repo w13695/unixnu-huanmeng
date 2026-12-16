@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-15
+更新时间：2026-12-16
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -3254,6 +3254,13 @@
    ```bash
    NATIVE_METAL_DIR="$PWD/../NativeMetal" ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
    ```
+   - **⚠ Apple Music 服务必做步骤（CoreFP `.so`）**：默认构建**不会**把本机私有的 6 份 CoreFP `.so`（位于 gitignored 目录 `UniXNU/.cache/corefp/`，约 26 MB）打进 `kernel.macho.gpuaddon`，全新初始化 `SHNGDATA`（`data-reset=2`）后 `/private/var/db/unixnu-corefp/lib/` 与 `/private/var/ngpu/lib/corefp/` 均为空，会导致 `Music.app` 回退静音 WAV（`/private/tmp/unixnu-music-silence-*/silence_*.wav`）无声。**凡需要在 macOS 中使用 Apple Music 服务，下次构建或重建持久 Data 卷时默认须执行二选一**：
+     1. **编译时直接打包（推荐，免开机后再推；仅限本机自用，绝不入库/不提 PR）**：构建命令前追加 `UNIXNU_COREFP_LOCAL_DIR="$PWD/.cache/corefp"`（`build-boot-runtime.py` 会自动打入 addon 的 `lib/corefp/`，镜像体积约增 26 MB，须同时确认不超过 200 MiB `bootimg.max_image_bytes` 上限）：
+        ```bash
+        NATIVE_METAL_DIR="$PWD/../NativeMetal" UNIXNU_COREFP_LOCAL_DIR="$PWD/.cache/corefp" ./unixnu build kernel payload --os macos-27 --data-ramdisk /Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+        ```
+     2. **开机后一次写入持久 `SHNGDATA`（不占载荷体积，后续正常重启持续保留）**：配通平板 SSH 并经用户确认后执行 `python3 scripts/stage-corefp.py --deploy-ssh --execute --ssh-target <user>@<tablet> --ssh-key UniXNU/out/ssh/tablet_ed25519`（推送至 `/private/var/db/unixnu-corefp/lib/` 并重载 `org.unixnu.corefp-helper`）。
+   - **⚠ 全新 `SHNGDATA` 后的 Command Line Tools**：因 200 MiB 载荷限制，`make-macos-data-seed.py` 仍将 `/Library/Apple` 保持为指向只读模板的符号链接；若全新 `data-reset=2` 后需要安装 Xcode Command Line Tools，须按 [`docs/superpowers/plans/2026-11-26-command-line-tools-install.md`](docs/superpowers/plans/2026-11-26-command-line-tools-install.md) 在一次性 `lp-sip0=2` 维护启动下执行 `scripts/tablet-fix-library-apple.sh`。
 5. **平板安全红线**：往平板发任何东西（含 `fastboot boot`）前必须获用户当次同意；仅用槽位 `a`，`slot-retry-count:a <= 4` 时用 `fastboot set_active a` 补回；绝不擅自 `fastboot flash userdata`。
 
 ---
