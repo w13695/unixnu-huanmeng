@@ -52,7 +52,12 @@
        - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-safe-12g.img`（`210,919,424 B`，SHA-256 `f0f405541a87543e5ace50c6eb6fde693244a30a92c072f2b1dc1b298ac7de4e`，参数 `985` 字符）；
        - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-acd-12g.img`（`210,919,424 B`，SHA-256 `d168f7579102ec36a788ff09e864f6d360c53133f9519cd9e456d12618791936`，参数 `995` 字符）。
      - **双系统免清盘更新包**：已导出至外置盘 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg18/`（9/9 `SHA256SUMS.txt` 校验 OK；`1-Update-MacOS-Payloads-cd88cg18.bat` 仅更新 `S:\EFI\UniXNU\Payloads\`，保留已去掉 `data-reset=2` 的持久化 `unixnu.toml` 与 Windows 11）。构建盘已通过 `diskutil verifyVolume` 并与 OS 映像一并干净卸载。
-  2. 待用户确认是否推送 `UEFI-sheng` `64e3bc7` 到 fork 跑云端 CI 产出新版 `UEFI-sheng.img`（第 6 项 `~10.45–10.51 GiB` 内存恢复）；上机验证须每步征得用户当次同意。
+  2. **`UEFI-sheng` `64e3bc7` 云端 CI 已通过并下载审计（2026-12-16 23:21，经用户批准推送 `feat/macos-win11-dualboot`，Not run on hardware）**：
+     - CI Run：`49830193293`（`success`，`3m52s`）；
+     - 静默日常版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-64e3bc7/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（`1,081,344 B`，SHA-256 `4e41acb5d965841666550c16302d416bd63ef4ce817f2979a03764e562555d41`，Android bootimg v4）；
+     - 诊断日志版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-64e3bc7/uefi-sheng-artifacts/out_uefi/UEFI-sheng-test.img`（`1,085,440 B`，SHA-256 `cf2b43e083e7edfac4d697a64fbc1ca6d4353eafb0ff1a09d4f7f16425388754`）；
+     - 离线解包 FV 已核实含 `outside-fdt-reclaim=0`、`darwinboot-memory-outside-kept` 与 `fdt-reclaim=` 字符串。
+  3. **待上机验证（每步 `fastboot boot` / `fastboot flash` 均须用户当次同意）**：先用无损 `fastboot boot` 验证新版 `UEFI-sheng.img`（`64e3bc7`）同时正常启动 Windows 11（`10.7 GiB`）与持久化 macOS 27.3（`hw.memsize ~10.45–10.51 GiB`），确认无误后再考虑刷入 `boot_a`。
 
 ### 0-todo-dualboot-power-and-autologon-20261216. 待办 TODO：macOS 关机/重启 `sdam48` fastboot 陷阱 & Windows 镜像双登录项（已定位，待修，2026-12-16）
 
