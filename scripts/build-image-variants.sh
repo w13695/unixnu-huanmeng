@@ -6,8 +6,11 @@
 # reclaim UEFI, the contents check, the NativeMetal CDHash in the trust cache, provenance and SHA-256. make-payload-variant.py refuses
 # an args line past 1000 bytes (XNU itself keeps 1023, BOOT_LINE_LENGTH 1024 in pexpert/arm64/boot.h); the cd88ce5 line is 985, so a
 # feature with a runtime sysctl is better switched with it than with another boot argument.
-#   REUSE_BASE=1   skip the payload build and reuse payload.<label>-base.img
-#   UEFI_IMG=...   another UEFI image (default: the 10.46 GiB reclaim UEFI)
+#   REUSE_BASE=1                skip the payload build and reuse payload.<label>-base.img
+#   UEFI_IMG=...                another UEFI image (default: the 10.46 GiB reclaim UEFI)
+#   UNIXNU_INCLUDE_COREFP=0|1   0: omit CoreFP .so even if .cache/corefp/ exists; 1: require libCoreFP.so (fail if missing);
+#                               unset (default): bundle .cache/corefp/ automatically when libCoreFP.so is present, warn if missing
+#   UNIXNU_COREFP_LOCAL_DIR=... explicit directory containing libCoreFP.so (overrides default .cache/corefp/ unless opt-out)
 # Before running: attach the build disk (hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle) and mount the OS image read-only at
 # /tmp/unixnu-os-26C5035r. Images land in UniXNU/out/flash/boot-v4-payload.bigwin-<label>-<variant>-12g.img.
 set -u
@@ -15,13 +18,45 @@ LABEL=${1:?usage: build-image-variants.sh <label> <NativeMetal tree> <variant>=<
 NM=${2:?NativeMetal tree}
 shift 2
 (( $# >= 1 )) || { print -u2 "give at least one <variant>=<args>"; exit 2 }
+if [[ -n ${UNIXNU_COREFP_LOCAL_DIR:-} ]]; then
+  UNIXNU_COREFP_LOCAL_DIR=${UNIXNU_COREFP_LOCAL_DIR:A}
+fi
 HERE=${0:A:h}
-cd "$HERE/../UniXNU" || exit 1
-S=/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos; O=$S/payload
+UNIXNU_DIR=${UNIXNU_DIR:-$HERE/../UniXNU}
+cd "$UNIXNU_DIR" || exit 1
+S=${BUILD_ROOT:-/Volumes/UniXNUBuild/unixnu-out/sheng/macos-27.3-26C5035r/sheng_macos}; O=$S/payload
 UEFI_IMG=${UEFI_IMG:-$S/boot/boot-bigwin-cd88cd-reclaim-12g.img}
 [[ -f $UEFI_IMG ]] || { print -u2 "missing $UEFI_IMG"; exit 1 }
 L=out/build-logs/$LABEL-payload-build.log
 if [[ ${REUSE_BASE:-0} != 1 ]]; then
+  case ${UNIXNU_INCLUDE_COREFP:-} in
+    ''|0|1) ;;
+    *) print -u2 "error: UNIXNU_INCLUDE_COREFP must be 0 or 1 (got '$UNIXNU_INCLUDE_COREFP')"; exit 2 ;;
+  esac
+  if [[ ${UNIXNU_INCLUDE_COREFP:-} == 0 ]]; then
+    unset UNIXNU_COREFP_LOCAL_DIR
+    print "CoreFP .so: omitted (UNIXNU_INCLUDE_COREFP=0)"
+  elif [[ -n ${UNIXNU_COREFP_LOCAL_DIR:-} ]]; then
+    if [[ -f "$UNIXNU_COREFP_LOCAL_DIR/libCoreFP.so" ]]; then
+      export UNIXNU_COREFP_LOCAL_DIR
+      print "CoreFP .so: bundling from $UNIXNU_COREFP_LOCAL_DIR (override)"
+    elif [[ ${UNIXNU_INCLUDE_COREFP:-} == 1 ]]; then
+      print -u2 "error: UNIXNU_INCLUDE_COREFP=1 but missing $UNIXNU_COREFP_LOCAL_DIR/libCoreFP.so"
+      exit 1
+    else
+      print -u2 "warning: UNIXNU_COREFP_LOCAL_DIR=$UNIXNU_COREFP_LOCAL_DIR missing libCoreFP.so; CoreFP .so will NOT be bundled"
+      unset UNIXNU_COREFP_LOCAL_DIR
+    fi
+  elif [[ -f "$PWD/.cache/corefp/libCoreFP.so" ]]; then
+    export UNIXNU_COREFP_LOCAL_DIR="$PWD/.cache/corefp"
+    print "CoreFP .so: bundling from $UNIXNU_COREFP_LOCAL_DIR"
+  elif [[ ${UNIXNU_INCLUDE_COREFP:-} == 1 ]]; then
+    print -u2 "error: UNIXNU_INCLUDE_COREFP=1 but missing $PWD/.cache/corefp/libCoreFP.so"
+    exit 1
+  else
+    print -u2 "warning: $PWD/.cache/corefp/libCoreFP.so not found; CoreFP .so will NOT be bundled"
+  fi
+  mkdir -p "${L:h}"
   UNIXNU_BOOT_MENU_THEME=oc-like NATIVE_METAL_DIR=$NM ./unixnu build payload --os macos-27 > $L 2>&1; rc=$?; print "exit=$rc" >> $L
   (( rc == 0 )) || { print -u2 "payload build failed rc=$rc (log $L)"; tail -5 $L; exit 1 }
   rm -f $O/payload.$LABEL-base.img $O/payload.$LABEL-base.json
