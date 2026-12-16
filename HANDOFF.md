@@ -14,6 +14,32 @@
 
 ## 当前状态与最近里程碑
 
+### 0-upstream-feedback-20261216. 上游对 PR 的反馈，以及 `ShengUfs` 冷启动 panic 的修复（主机验证完成，Not run on hardware，2026-12-16）
+
+> **⚠ `cd88cg15`、`cd88cg16` 都不含这次修复，不要把它们刷进 `boot_a` 冷启动。** 用 `fastboot boot` 从内存启动时，一致性检测在这台平板上一直能通过，不受影响。
+
+- **来源**：[`ShengUfs#18` 的评论](https://github.com/UniXNU/ShengUfs/pull/18#issuecomment-7756308601)（`mataht`，同型号 16 GiB）。从 `boot_a` 冷启动必定在挂根卷前 panic。三个缺陷都由 #18 引入，已合并的 #16 没有。没有找到别人的现成修复。
+- **修复**（各两个提交，未推送、未回复评论）：
+  - 本地 `ShengUfs` `main`：`8deee51`、`0917820`；`UniXNU-sheng` `main` 已更新子模块指针。
+  - PR 的本地分支 `perf/ufs-ah8-wbis-readv`（`ShengUfs-pr-ah8-wbis-readv/`）：`2fe240c`、`e4bff38`。只带修复，没带本地的 RPMB 代码；能干净合入上游 `main`。
+- **三个缺陷和改法**：
+  1. **bank 冲突**（`SmmuTakeover.h`）：热重启后流 `0x60` 还留在最高的 bank（这台是 69 号），专用 bank 的搜索从 68 号往下，8 次全判冲突。现在按原规则都找不到时，把自己这条流挪到新 bank；自己的旧 bank 还开着地址转换时就重置它。别的流、带掩码或重复的映射、低位 bank 仍然拒绝。
+  2. **检测自己失败**（`RootCommands.h`）：检测期间就当作已经一致，命令描述符留在 CPU 缓存里没写回，控制器取不到，检测超时并隔离主机。现在只有数据页不做缓存维护（`gUfsProbing`）。
+  3. **回退没有真正切到非缓存**（`NativeUfs.cpp`）：XNU 的 `doMap` 对"内核映射自己的缓冲区"直接返回原地址，不看缓存属性（已在 xnu-12377 源码里核对）。现在停队列、SMMU 回到直通，再换一页从分配时就是写合并的请求列表；分配不到就用区域 A 的列表。
+  - 另外修了两处：检测的几条提前退出路径也会走回退；检测命令超时后，不再释放控制器可能还会写的那页。
+  - 回退后要先通过一次 NOP，再重读 LBA 1 且内容一致，才解除隔离继续启动。
+- **验证**：
+  - 主机测试（ASan/UBSan）：新增的 bank 用例和"控制器不监听缓存"的模型都先失败、修复后通过；其余 `ShengUfs` 主机测试不变。
+  - 用构建记录里的真实命令编译 `NativeUfs.cpp` 通过，告警数与改动前相同，`__DATA` +0，代码 +536 B。
+  - **没有覆盖到的**：换请求列表那段依赖 IOKit，主机测不到；冷启动和真正的"不监听缓存"要上机才能确认。跑不了的检查：`check_arm64_root_commands.py`、`check_qemu_root_commands.py`（缺 QEMU 等工具，改动前也跑不了）。
+- **没有改的**：评论里说的 `SCTLR.TRE/AFE` 和 ATOS 寄存器写入顺序。这台平板上检测一直通过，SM8550 又不走 ATOS 那段，没有证据表明它们出错。
+- **`UniXNU-sheng#183` 的反馈**（没动代码）：
+  - `nvt_touch_rebuild` 未定义：PR 里已修。
+  - 没设 `platform-sleep=1` 时电源键不休眠：本地内置参数已默认开，PR 和上游没有，要补默认值或说明。
+  - `platform-sleep-wake-after` 没有解析代码：不成立，在 `ArmCpu.cpp:720`。
+  - 进休眠 1 s 就被 HID 唤醒、`sleeps` 为 0：**未定位**。可疑点是 `ButtonProbe.cpp` 把短按的松开事件延到 420 ms 才报。判断休眠成功要看 `sleeps` 增加，不能只看息屏。
+- **下一步**（都要用户同意）：推送 PR 分支并回复评论；重新构建带这次修复的镜像。
+
 ### 0-cd88cg16. 镜像 `cd88cg16-safe` / `cd88cg16-acd`：`bright_save=3`、`gov10s`、`mem_bcm` 档位诊断、P0-1 帧关联、指纹系统设置面板（已构建并离线审计，Not run on hardware，2026-12-15）
 
 - **源码**：`UniXNU-sheng` `0081106`、`UniXNU` `4849c62d`、`NativeMetal` `1c59d40`，其余组件与 `cd88cg15` 相同。全部是本地提交，未推送。
