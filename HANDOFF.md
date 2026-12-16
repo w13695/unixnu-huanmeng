@@ -33,12 +33,12 @@
   - 用构建记录里的真实命令编译 `NativeUfs.cpp` 通过，告警数与改动前相同，`__DATA` +0，代码 +536 B。
   - **没有覆盖到的**：换请求列表那段依赖 IOKit，主机测不到；冷启动和真正的"不监听缓存"要上机才能确认。跑不了的检查：`check_arm64_root_commands.py`、`check_qemu_root_commands.py`（缺 QEMU 等工具，改动前也跑不了）。
 - **没有改的**：评论里说的 `SCTLR.TRE/AFE` 和 ATOS 寄存器写入顺序。这台平板上检测一直通过，SM8550 又不走 ATOS 那段，没有证据表明它们出错。
-- **`UniXNU-sheng#183` 的反馈**（没动代码）：
+- **`UniXNU-sheng#183` 的反馈**（没动代码；2026-12-16 [已回复 `91zgaoge`](https://github.com/UniXNU/UniXNU-sheng/pull/183#issuecomment-7757535959)，文档补在 PR 分支 `07ea3ea`，`porting-record` CI 通过；本地 `main` 还没有这处文档）：
   - `nvt_touch_rebuild` 未定义：PR 里已修。
-  - 没设 `platform-sleep=1` 时电源键不休眠：本地内置参数已默认开，PR 和上游没有，要补默认值或说明。
+  - 没设 `platform-sleep=1` 时电源键不休眠：本地内置参数已默认开，PR 和上游没有；PR 里已写明这个前提。
   - `platform-sleep-wake-after` 没有解析代码：不成立，在 `ArmCpu.cpp:720`。
-  - 进休眠 1 s 就被 HID 唤醒、`sleeps` 为 0：**未定位**。可疑点是 `ButtonProbe.cpp` 把短按的松开事件延到 420 ms 才报。判断休眠成功要看 `sleeps` 增加，不能只看息屏。
-- **下一步**：等 `mataht` 用冷启动复测 `e4bff38` 的结果。重新构建带这次修复的镜像、回复 `UniXNU-sheng#183`，都要用户同意。
+  - 进休眠 1 s 就被 HID 唤醒、`sleeps` 为 0：**未定位**。可疑点是 `ButtonProbe.cpp` 把短按的松开事件延到 420 ms 才报。判断休眠成功要看 `sleeps` 增加，不能只看息屏。已请对方说明那次休眠怎么触发的，并提供前后两次 `[sleep]` 行。
+- **下一步**：等 `mataht` 用冷启动复测 `e4bff38` 的结果。`91zgaoge` 的 `[sleep]` 数据。重新构建带这次修复的镜像要用户同意。
 
 ### 0-cd88cg16. 镜像 `cd88cg16-safe` / `cd88cg16-acd`：`bright_save=3`、`gov10s`、`mem_bcm` 档位诊断、P0-1 帧关联、指纹系统设置面板（已构建并离线审计，Not run on hardware，2026-12-15）
 
