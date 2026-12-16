@@ -14,6 +14,23 @@
 
 ## 当前状态与最近里程碑
 
+### 0-todo-dualboot-power-and-autologon-20261216. 待办 TODO：macOS 关机/重启 `sdam48` fastboot 陷阱 & Windows 镜像双登录项（已定位，待修，2026-12-16）
+
+- **TODO 1 — macOS 关机/重启后被拉进 fastboot（`UniXNU-sheng` `SDAM 0x7100:0x48` + 看门狗）**：
+  - **现象（On hardware）**：macOS 关机后黑屏，再长按开机键直接进 fastboot，未进 `boot_a` 引导菜单。
+  - **根因**：`UniXNU-sheng/package/BootLog.c` `boot_reset_arm()` 只要看到 `autoreset` 或 `uefi-watchdog=1`（`BootWatchdogPolicy.c` 内置与 `board.toml` / 双系统 ESP `unixnu.toml` 均默认开启），就会调用 `boot_reset_mark_bootloader()` 往电池供电的 PMK8550 `SDAM 0x7100:0x48`（bits 7:1）写入 `BR_REBOOT_BOOTLOADER=2`（`0x04`）。`BootReset.c` `platform_halt_restart()` 在 `kPEHaltCPU`/`kPEUPSDelayHaltCPU` 关机前既未清零 `SDAM 0x48`，也未先调用 `BR_WDT_DISABLE` 关闭 30 s Gunyah 看门狗；即使双系统 `UEFI-sheng`（`ShengPlatformSecLib.c`）本身已禁用 `SDAM 0x04` 锁存，进入一次 macOS 后仍会被内核写回 `0x04`，导致关机再开机、重启或 `switch-to-windows.sh` 均被 ABL 拦进 fastboot。
+  - **查重与勘误**：上游 `UniXNU/*` PR/issue 查过，没有现成修复；社区 `RXieT/UniXNU-sheng@91ece43c` 存在 `sdam48 bootloader trap` 修复（`br_clear_bootloader()` + 关机前停看门狗）。此前 2026-12-10 查重记录（本文旧条目）误记本机已具备该 `sdam48` 修复，2026-12-16 逐行核对本地 `BootReset.c`/`BootResetCore.h`/`BootLog.c` 确认**尚未合入**。
+  - **待改项**：
+    1. 双系统共享 ESP（`winesp:\EFI\UniXNU\unixnu.toml`）免重编规避：将 `uefi-watchdog=1` 改为 `uefi-watchdog=0`（覆盖内置参数，避免 `boot_reset_arm()` 写 `SDAM 0x48`）；
+    2. `UniXNU-sheng` 内核根治：在 `BootResetCore.h`/`BootReset.c`/`BootLog.c` 补 `br_clear_bootloader()`（在 `autoreset==0` 的 `EARLY_BOOT` 清零，或启动预映射 2 页 SPMI MMIO 后于 `platform_halt_restart()` 关机/非 `autoreset` 重启纯 MMIO 清零），并在 `kPEHaltCPU`/`kPEUPSDelayHaltCPU` 前先 `BR_WDT_PING` + `BR_WDT_DISABLE`；补主机测试并验证 `__DATA` 余量。
+- **TODO 2 — Windows 11 安装镜像重复同名 `sheng` 登录项（`SharkyWoA-sheng` `AutoAdminLogon` 残留）**：
+  - **现象（On hardware）**：Windows 11 登录页左下角出现两个同名 `sheng`，其中一个显示用户名+密码双输入框（实为同一账户 `C:\Users\sheng`，非第二份配置）。
+  - **根因**：`../sharkywoa-sheng-adaptive/SharkyWoA-sheng/installer/generate_payload.py`（`unattend.xml`）配置了 `<AutoLogon><Enabled>true</Enabled>` 但未设 `<LogonCount>`，且 `scripts/WinShengInit.ps1` 收尾未清理 `Winlogon\AutoAdminLogon` / `DefaultPassword` / `DefaultUserName`；后续改密、设 PIN、开 Windows Hello 或绑定微软账号后，旧凭据自动登录失败即触发假登录卡片。
+  - **待改项**（`../sharkywoa-sheng-adaptive/SharkyWoA-sheng`）：
+    1. `installer/generate_payload.py` `<AutoLogon>` 补 `<LogonCount>1</LogonCount>`（或按首启重启次数设 `2`，仅 `--e2e-stress` 压测保留不限次）；
+    2. `scripts/WinShengInit.ps1` 收尾（非压测模式）显式将 `Winlogon\AutoAdminLogon` 置 `0` 并删除 `DefaultPassword` / `DefaultUserName` / `AutoLogonCount`。
+- **当前现场动作（待平板进 fastboot 后执行）**：按用户授权将 `../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-d834f74/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（SHA-256 `274275c10d881b4f98bae2c2da74ed0b8fdb293af3bc66bc1691456c21d9e16e`）硬刷入 `boot_a`（不动槽位 `b`，刷前后核对 `slot-retry-count:a > 4`）。
+
 ### 0-upstream-feedback-20261216. 上游对 PR 的反馈，以及 `ShengUfs` 冷启动 panic 的修复（主机验证完成，Not run on hardware，2026-12-16）
 
 > **⚠ `cd88cg15`、`cd88cg16` 都不含这次修复，不要把它们刷进 `boot_a` 冷启动。** 用 `fastboot boot` 从内存启动时，一致性检测在这台平板上一直能通过，不受影响。
