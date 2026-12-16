@@ -29,7 +29,7 @@
   - **待改项**（`../sharkywoa-sheng-adaptive/SharkyWoA-sheng`）：
     1. `installer/generate_payload.py` `<AutoLogon>` 补 `<LogonCount>1</LogonCount>`（或按首启重启次数设 `2`，仅 `--e2e-stress` 压测保留不限次）；
     2. `scripts/WinShengInit.ps1` 收尾（非压测模式）显式将 `Winlogon\AutoAdminLogon` 置 `0` 并删除 `DefaultPassword` / `DefaultUserName` / `AutoLogonCount`。
-- **当前现场动作（待平板进 fastboot 后执行）**：按用户授权将 `../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-d834f74/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（SHA-256 `274275c10d881b4f98bae2c2da74ed0b8fdb293af3bc66bc1691456c21d9e16e`）硬刷入 `boot_a`（不动槽位 `b`，刷前后核对 `slot-retry-count:a > 4`）。
+- **已执行（2026-12-16，经用户当次授权硬刷双系统引导 `boot_a`）**：核对 `product=sheng`、`current-slot=a`、`slot-retry-count:a=7`、`slot-unbootable:a=no` 与镜像 SHA-256 `274275c10d881b4f98bae2c2da74ed0b8fdb293af3bc66bc1691456c21d9e16e` 后，执行 `fastboot flash boot_a ../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-d834f74/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（`1052 KB`，`Writing 'boot_a' OKAY`，未触碰槽位 `b`，刷后 `slot-retry-count:a=7`），随后执行 `fastboot reboot`（`OKAY`），待实机确认新双系统引导界面。
 
 ### 0-upstream-feedback-20261216. 上游对 PR 的反馈，以及 `ShengUfs` 冷启动 panic 的修复（主机验证完成，Not run on hardware，2026-12-16）
 
