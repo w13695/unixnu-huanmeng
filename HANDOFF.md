@@ -46,8 +46,13 @@
      - **改动**：`NativeKeyStoreEvents.cpp` 放行 `kSystemKeychainHandle = -6`（继续保持 `-4/-5/-7/-501` 返回 `kIOReturnNotFound`，不破坏 `LocalAuthentication` 密码验证），`UniXNU-sheng/package/KeyStoreProbe.cpp` 对齐 `user_calls` 过滤（`__DATA +0 B`），补单测。
      - **验证**：`test_closed_boundary.py` 与 `check-aks-diag-export-host.py` ASan/UBSan `-Werror` 全绿；`__DATA +0 B`。
 - **下一步（每步均须用户当次同意）**：
-  1. 若用户准备构新镜像验证：挂外置盘（`hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`）并挂载 OS 映像至 `/tmp/unixnu-os-26C5035r`，重编 `UniXNU` 内核（检验 `kernel-segment-slack.py`）+ `payload`（将自动带入 CoreFP `.so`、`NativeMetal` `a883938`、`session-restorer` `f168888d`、`AppleKeyStoreState` `d7e4541`、`/Library/Apple` 内核补丁 `7640e07f`），以及按需推送 `UEFI-sheng` `64e3bc7` 跑云端 CI 产出新版 `UEFI-sheng.img`。
-  2. 在 Windows 11 中运行 `2-Finalize-MacOS-Persistent.bat` 去掉 `winesp:\EFI\UniXNU\unixnu.toml` 的一次性 `data-reset=2`（若要验证全新 `data-reset=2` 下的 `/Library/Apple` 与首次手势自愈则另行决策），再经用户授权 `fastboot boot` 上机逐项实测。
+  1. **`cd88cg18` 构建与离线审计已完成（2026-12-16 21:50，Not run on hardware）**：
+     - **内核**：原始 `kernel.macho` SHA-256 `830583902e6e70d2fa96291d57601de98b542fab438cb12c74ea0e99f705db12`，封装载荷内核 SHA-256 `26d2100d6780a95d9765f9484876240d8377c852357e5f778ccc6db480de98ca`（`143,917,056 B`）；`kernel-segment-slack.py` **`__TEXT` `+5,928 B`、`__DATA` `+120 B`（与 `cd88cg16` 逐字节持平）**；`check-kernel-archive-flags.py` OK；含 `materialize-library-apple` 字符串；旧 `cd88cg17` 内核已只读备份为 `kernel.macho.cd88cg17-5981ac66`。
+     - **载荷与启动镜像**：`build-image-variants.sh` 自动打包 6/6 CoreFP `.so` 进 `NGPUADD2`（`38,166,280 B`，422 项，SHA-256 `1a9f0cdec47b48d670e51e1c34a61fe39f350a87dce5aa1ece8146ae72b62241`）；`payload.cd88cg18-base.img` 仍为 200 MiB（`209,715,200 B`，余 `4,800,512 B` 空闲）；trustcache `22/22` 全中（`missing=0`，含 `NativeAdrenoMetal` `ddae493f1f6626d0c5ad632d1f232a16cb040943` 与 `sheng-session-restorer` `d7dfc537c149356311f086b0cdcc3ca94874bbf2`）；RAM 启动镜像：
+       - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-safe-12g.img`（`210,919,424 B`，SHA-256 `f0f405541a87543e5ace50c6eb6fde693244a30a92c072f2b1dc1b298ac7de4e`，参数 `985` 字符）；
+       - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg18-acd-12g.img`（`210,919,424 B`，SHA-256 `d168f7579102ec36a788ff09e864f6d360c53133f9519cd9e456d12618791936`，参数 `995` 字符）。
+     - **双系统免清盘更新包**：已导出至外置盘 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg18/`（9/9 `SHA256SUMS.txt` 校验 OK；`1-Update-MacOS-Payloads-cd88cg18.bat` 仅更新 `S:\EFI\UniXNU\Payloads\`，保留已去掉 `data-reset=2` 的持久化 `unixnu.toml` 与 Windows 11）。构建盘已通过 `diskutil verifyVolume` 并与 OS 映像一并干净卸载。
+  2. 待用户确认是否推送 `UEFI-sheng` `64e3bc7` 到 fork 跑云端 CI 产出新版 `UEFI-sheng.img`（第 6 项 `~10.45–10.51 GiB` 内存恢复）；上机验证须每步征得用户当次同意。
 
 ### 0-todo-dualboot-power-and-autologon-20261216. 待办 TODO：macOS 关机/重启 `sdam48` fastboot 陷阱 & Windows 镜像双登录项（已定位，待修，2026-12-16）
 
