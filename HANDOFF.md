@@ -14,6 +14,13 @@
 
 ## 当前状态与最近里程碑
 
+### 0-weather-code-audit-20261218. 天气冻结路径代码复审与低风险修复（离线主机验证通过，仍未上机）
+
+- **定位到的风险**：天气 VFX 的极小深度 mip（例如 16×16 继续缩到 15×6、8×8 及更小）仍会进入 A740 LRZ 配置和 `LRZ_CLEAR`；AIR 原子 global/local load/store 复用了普通内存访问，可能走可重排的 TP 路径；提交时 Tier-2 ArgBuf 指针源被标记为 GPU dirty 时，旧逻辑跳过 `_isArgumentBuffer` 的 CPU 可读同步；内核 `gpuRestart()` 只按 IFPC/ACD 开关判断活体 GMU，HFI 已启动而两个开关为零时仍可能触发 GX 软件复位。
+- **已修复**：NativeMetal PM4 对小于 16×16 的 sysmem/GMEM LRZ 完全禁用并保留普通深度路径；AIR 原子和 `device_coherent` 读写加 `ACCESS_COHERENT | ACCESS_VOLATILE`，移除可重排路径并将缓存版本升到 `air-to-nir-v117`；提交前同步普通 ArgBuf、transient BO 及动态偏移源；UniXNU-sheng 将 `gGpuHfiReady` 纳入活体 GMU 复位保护。heartbeat 在 Metal 服务发布后默认关闭裸 GX MMIO 的既有门控保持不变。
+- **验证**：AIR v6 `failures=0`；PM4 A740 单测 ASan/UBSan 全绿；`cargo test -p metal-plan` 51/51；TILED_6_3 mipmap FFI 测试通过；`check-gpu-power-host.py` 470 项通过。`run_cpp_tests.py` 的 cffdump 交叉核对因当前主机缺少外部 `/home/rinnrei/Project/23-Temp/sheng-gpu-golden-capture/tools/cffdump` 未执行；ObjC runtime 已编译并通过此前置测试，仍在既有无 IOSurface 环境断言处停止。
+- **状态**：本轮没有执行 `fastboot` 或其他硬件操作。天气整机冻结是否消失必须由用户授权后用新镜像实机复测，当前仍不能宣称硬件根因闭环。
+
 ### 0-native-16k-pages-20261218. 小米平板 6S Pro（`sheng`）macOS 27.3 原生 16 KiB CPU 页表全栈迁移与 `cd88cg23-16k` 构建离线验签全过（Not run on hardware，全部本地提交未推送，2026-12-18）
 
 - **查重（查过，没有现成 `sheng` / SM8550 macOS 27.3 实现）**：核对上游 `UniXNU/UniXNU`（`036dcadd`）、`UniXNU/UniXNU-sheng`、`UniXNU/UniXNU-sm8550-common`、`UniXNU/Adreno740`、`UniXNU/NativeMetal`、`UniXNU/DarwinBoot`、`UniXNU/LLM-Docs`、`CrossDarwin/*`、`rponeawa/*` 均无原生 16 KiB `sheng` 迁移或构建开关；参考社区 `breezeczz/UniXNU-caihong`（`d6e55af8`，SM8650 macOS 27.3）的 `BCM2837` `__ARM_16K_PG__` / `SFLAGS_GEN` / 47-bit 用户 VA + 39-bit 内核 `pt_attr` / `ROUND_TWIG` / 32 MiB `DarwinBoot` 与 `breezeczz/unixnu-xigua` 的双 4K/16K `Adreno740` CPU-SMMU 解耦设计，完整迁移记录见 [`docs/superpowers/plans/2026-12-18-sheng-native-16k-page-tables.md`](docs/superpowers/plans/2026-12-18-sheng-native-16k-page-tables.md)。
