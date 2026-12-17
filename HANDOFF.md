@@ -14,6 +14,40 @@
 
 ## 当前状态与最近里程碑
 
+### 0-cd88cg19-unified-20261217. 整合版 `cd88cg19` + 硬化版 `UEFI-sheng 2ef552a` 全量落地并完成离线审计（Not run on hardware，全部本地提交；仅 `UEFI-sheng 2ef552a` 经授权推 fork CI，2026-12-17）
+
+- **本轮前已上机实测通过的 `cd88cg18` + `64e3bc7` / `819961e` 结论（On hardware PASS，7/8 项实测通过）**：
+  - 物理内存 `hw.memsize = hw.memsize_usable = 11,259,899,904 B`（**`10.487 GiB`**，`+690.9 MiB`，`389,707` outside pages 0 refused，Windows 11 保持 `10.7 GiB`）；
+  - Apple Music 歌词页彩色条纹彻底消失（`NativeMetal a883938`）；CoreFP 6/6 `.so` 自动打包加载（`unixnu-corefp-helper` 40 MB RSS，14/14 `rc=0x0`）；
+  - `/Library/Apple` 内核期实目录化为 `restricted` 真目录，`Command Line Tools for Xcode 27.3` 端到端安装成功；
+  - 相册 iCloud 同步恢复正常（`AKS in=-6 -> rc=0x0`，`dasd` `Class C unlocked`，`cloudphotod` 正常下载，`mediaanalysisd` 跑通初次图库分析）；
+  - 触控板三指左右切屏恢复正常；小米磁吸键盘 UEFI 菜单首次上机通过且正常移交 macOS。
+- **本轮新增合入并经独立验测通过的全部改动（整合打包进 `cd88cg19`，Not run on hardware）**：
+  1. **天气 App 黑屏硬重启根因闭环（Stage-1 `NativeMetal` + Stage-2 `UniXNU-sheng`）**：
+     - 实机复核 3/3 确定性瞬时非 panic 硬复位（`SHLOG001 state=2`）并解码平板 `Weather` 崩溃前编译的 45 个 `.nmir3`；
+     - **Stage-1（`NativeMetal` `2df79b9` + `59830b0` + `8368110`）**：对 `load_global` 无条件去 `ACCESS_CAN_SPECULATE`、默认去 `ACCESS_CAN_REORDER`（4 个 metallib 586 个着色器 `preamble_ldg=0`），缓存版本升至 **`air-to-nir-v116`** 自动失效旧 `.nmir3`；Render/Compute 首次提交强制绑定 `SP_{GFX,CS}_BINDLESS_BASE[2]/[3]`（永久保留全零槽位 0）；`gpuResourceID` 失败统一回退 `MTLResourceID{0}`；
+     - **Stage-2（`UniXNU-sheng @ b58c19e`）**：`GpuIfpc.h` + `GpuPowerProbe.cpp` 增加 32 位 IRQ 安全自旋引用计数 `KEEPALIVE`、`ringRead()`/非 WPTR `ringWrite()` IFPC 门控（无法唤醒则 fail-closed 零裸 GX 访问）、禁止活 GMU+IFPC/ACD 下触发非 GMU `A740_RBBM_SW_RESET_CMD`、移除 `restoreIfpc()`、全部 `IOLog` 改字面量过 `check-log-formats.py`（444 项 ASan/UBSan/TSan PASS，净 `-8 B __DATA`）。
+  2. **Apple Music 多 `trun` fMP4 静音根治（`UniXNU @ e202f359`）**：
+     - 定位第一首多 `trun` 曲目 `dataOffset` 被后 `trun` 覆盖致 AAC 帧截断报 `'bada'` 与 0.5 s 自动冲刷循环；重构 `parseFmp4MediaSegment` 为 `Moof -> Traf -> Trun` 独立偏移 + 单曲 4 槽 LRU 密钥缓存 + `AVSampleBufferAudioRendererFlushTimeKey` 与防死循环熔断器（`test_music_bridge.py` 9/9 ASan/UBSan + `arm64e` PASS）。
+  3. **方案 B — 内核 VFS 虚拟卷组 `owner-vg-vfs=1`（默认 `0`，`UniXNU @ 0f479bc1` + 工作区 `d3af173`）**：
+     - `macos-owner-volume-group-vfs.patch`（0-fuzz 叠入 186 补丁栈，真实 `arm64e` 编译 0 告警，仅 `+8 B __DATA,__bss`）：60-bit 幂等无碰撞 inode 命名空间（`sys_base` 原生 `0x0FFFFFFF` 原样保留、`sys_top` 非根 `0x0FFFFFFE|low`、Data 根 `0x0FFFFFFF00000002`）、统一 `data_fsid` 同时保留 `REALDEVID/REALFSID/FSOPT_RETURN_REALDEV`、零嵌套 `mnt_rwlock` 安全跨卷 `native_vg_vget()`（先 `vfs_unbusy(mp)` 再 `mount_list_lock`/`vfs_busy(target)`）、任意成员卸载即清零、合并单条 `vfs.owner_vg_vfs` `SYSCTL_PROC`；主机 ASan/UBSan 4/4 PASS + `scripts/verify-vg-vfs-live.py` 在真机 Mac `82/82` PASS。
+  4. **v2 性能方案 Wave 1 全面合入**：
+     - **`NativeMetal @ 8368110`**：以 `backup/pre-pr74-75-7a795cc` 备份后干净重放到 `upstream/main @ 9ab2d5a`（合入上游 **PR #74** `wave128`/LICM/`ARGBUF_TP_PTR`/`air_imageblock`/`_gpuUboStageBo`/无锁 `prepare_batch_impl`/`PRI 48R` + **PR #75** 桌面 120 Hz `finishExternalUpdate` `PRI 79R`/`<32K px` `TILE6_3`/`heap_root_idle`，确认保留 A740 12 槽 LRZ / `1x SYSMEM` / UCHE clean-only 与全部 4 项本地提交），补 4 处 `emitter.cpp` `-Wmissing-field-initializers` 修复；`macmini` 全套复审 PASS（`verify_schemas`、`test_air_v6_unit` 46/46、`pm4_a740_test`、`metal-plan` 51/51、`native-metal-v2-ffi` 43/43、`nmv2_objc_runtime_test` 52/53）。
+     - **`Adreno740 PR #38`（`UniXNU/drivers/Adreno740 @ cbd0dca`，子模块指针 `UniXNU @ ddeb9ed3`）**：`observeStreamsChecked()` 瞬态 SMMU `StateMismatch` 重试（ASan/UBSan `test_vm`/`test_submit` PASS）。
+     - **`UniXNU-sheng @ 17479df`（Wave 1B 桌面高频调度）**：时间分桶 64 ms `ShengGpuAnimWindow` + `highRateAnim`/`over8`/`fence_miss` GPU 升频（L6/L7）+ 活跃动画暂停 IFPC + `kDcvsColdWakeReadyBit` 门控 50 µs 冷唤醒跳频 + 250 ms `uiDeadlineBoost`（1st-tick 绕过 `bright_save=3`/EWMA + 兄弟 P 核 ≥58% 温热），并迁出 `ucStress` 静态数组净释放 **`-1,549 B __DATA`**（全部主机测试 + `check-log-formats.py` 133/133 PASS）。
+     - **工作区测试编排套件（`.` `@ d103229`）**：落盘 `docs/superpowers/plans/2026-12-17-sheng-perf-suite-desktop-cp2077-30fps-ecosystem-plan.md`、新建 `scripts/perf-suite/{sheng_perf_suite.py,desktop_interaction_bench.js,analyze_run.py,eco_probe.py}`、升级双档/环境隔离 `cp2077_*` 与 `nm_gpubench.mm` 3 项微测（本机 M5 10/10 PASS），`scripts/tests/` 69/69 PASS。
+  5. **硬化版小米磁吸键盘 UEFI 驱动（`../sharkywoa-sheng-adaptive/UEFI-sheng` `feat/macos-win11-dualboot @ 2ef552a`，已过 CI `49963267491` `5m8s`）**：
+     - 永不置位且显式清零 `RSC_DRV_IRQ_ENABLE` bit 2（根除 macOS `AdspProbe` SPI 5 电平中断风暴）、TCS 2 空闲等待 + 19.2 MHz XO CDC 20 µs 稳定延时 + 菜单先渲染后探键盘 + GENI 先静默中止再配时钟；
+     - 已下载并 FV 校验：`builds/dualboot-macos-win11-2ef552a/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（`1,085,440 B`，SHA-256 `a86fbf5218bda8b50657709c1b0420c77154f1129735d11065f02f244287fffd`）与 `UEFI-sheng-test.img`（`1,093,632 B`，SHA-256 `f1ca2326aa671493c14a2d12861b3369de4cd9cb2bc39e7dacfc404e51e2ff4d`）。
+- **`cd88cg19` 产物与离线审计（Not run on hardware；`/Volumes/UniXNUBuild` 已验证并干净卸载）**：
+  - 内核 `kernel.macho`（`143,933,440 B`，原 SHA-256 `14fc9ebb...`，封装 SHA-256 `402ba03f...`，已只读备份 `kernel.macho.cd88cg18-83058390`）：**`__TEXT +5,792 B`、`__DATA +1,720 B`**，`check-kernel-archive-flags.py` OK；
+  - `payload.cd88cg19-base.img`：精确 `200 MiB`（`209,715,200 B`，余 `4,323,328 B` 空闲）；`NGPUADD2` `kernel.macho.gpuaddon`（`38,626,416 B`，449 项，SHA-256 `e5826598...`，含 `NativeMetal 8368110` CDHash `90496f7d...`、`libunixnu_music_bridge.dylib` CDHash `1d6ac1e7...`、`sheng-session-restorer` `7174ac2a...`、6/6 CoreFP `.so`）；trustcache `23/23` 全中（`missing=0`）；
+  - RAM 启动镜像（各 `210,919,424 B`）：
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg19-safe-12g.img`（SHA-256 `4fe52fba...`，985 B 参数）；
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg19-acd-12g.img`（SHA-256 `9a81ae17...`，995 B 参数）；
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg19-safe-vg-12g.img`（SHA-256 `51e97d40...`，1000 B 参数，单变量 `owner-vg-vfs=1`）；
+  - 双系统外置盘更新包：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg19/`（`SHA256SUMS.txt` 13/13 OK；3 份扁平 `goto` CRLF 脚本 `1-Update-MacOS-Payloads-cd88cg19.bat`、`2-Enable-OwnerVgVfs-1.bat`、`3-Disable-OwnerVgVfs-0.bat`）。
+
 ### 0-macos27-seven-fixes-20261216. 7 项 macOS 27.3 日用永久修复全部落地并独立主机验测通过（Not run on hardware，全部本地提交未推送，2026-12-16）
 
 - **查重（查过，没有）**：`UniXNU/NativeMetal`（含 `upstream/main @ aaaa1f9`）、`UniXNU/UniXNU`、`UniXNU/UniXNU-sheng`、`UniXNU/AppleKeyStoreState`（含 PR #1/#2）与 `UniXNU/LLM-Docs` 均检索确认无现成修复。
