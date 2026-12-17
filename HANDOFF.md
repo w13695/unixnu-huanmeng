@@ -1,6 +1,6 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-17
+更新时间：2026-12-18
 
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
@@ -13,6 +13,24 @@
 ---
 
 ## 当前状态与最近里程碑
+
+### 0-native-16k-pages-20261218. 小米平板 6S Pro（`sheng`）macOS 27.3 原生 16 KiB CPU 页表全栈迁移与 `cd88cg23-16k` 构建离线验签全过（Not run on hardware，全部本地提交未推送，2026-12-18）
+
+- **查重（查过，没有现成 `sheng` / SM8550 macOS 27.3 实现）**：核对上游 `UniXNU/UniXNU`（`036dcadd`）、`UniXNU/UniXNU-sheng`、`UniXNU/UniXNU-sm8550-common`、`UniXNU/Adreno740`、`UniXNU/NativeMetal`、`UniXNU/DarwinBoot`、`UniXNU/LLM-Docs`、`CrossDarwin/*`、`rponeawa/*` 均无原生 16 KiB `sheng` 迁移或构建开关；参考社区 `breezeczz/UniXNU-caihong`（`d6e55af8`，SM8650 macOS 27.3）的 `BCM2837` `__ARM_16K_PG__` / `SFLAGS_GEN` / 47-bit 用户 VA + 39-bit 内核 `pt_attr` / `ROUND_TWIG` / 32 MiB `DarwinBoot` 与 `breezeczz/unixnu-xigua` 的双 4K/16K `Adreno740` CPU-SMMU 解耦设计，完整迁移记录见 [`docs/superpowers/plans/2026-12-18-sheng-native-16k-page-tables.md`](docs/superpowers/plans/2026-12-18-sheng-native-16k-page-tables.md)。
+- **全仓本地提交（均保留 `backup/pre-16k-4k-baseline` 备份分支，零推送，原 4K `cd88cg22` 产物与并发未提交改动均完整保留未触碰）**：
+  - `UniXNU @ 87b2f37f`：`CONFIG_XNU_NATIVE_16K`（`-DXNU_NATIVE_16K=1` 透传 `SFLAGS_GEN`、`patches/xnu-12377/native-16k-granule.patch`、`window-outside-memory-adoption.patch` `ROUND_TWIG`、`.native-16k-mode` 增量失效、`UNIXNU_CODESIGN_PAGESIZE=16384`、多行 `weak_import` 修复及子模块指针推进）；
+  - `UniXNU/drivers/DarwinBoot @ 6c6709e4` 与本机双系统 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772`（AGPL-3.0 仅本机）：`BLOCK_SIZE = SIZE_32MB`、`PlaceImage`/`OutsideRanges` 16 KiB 对齐与 `ID_AA64MMFR0_EL1` 16 KiB 粒度检测（`uefi-sheng @ ec496e3f` 保持干净直接重编）；
+  - `UniXNU/drivers/Adreno740 @ f98fc68f` + `NativeMetal @ d179ab2b`：CPU 分配/备份页/状态页/SMMU 页表独占承载按 `PAGE_SIZE`（16 KiB）对齐而 `ArmSmmu4K` 保持 4 KiB 硬件页；`NativeMetal` 按宿主页大小计算 `NoCopy` 对齐与 UBWC companion pin；
+  - `UniXNU-sheng @ 31b4d795`（+ `porting.toml @ 4ed0262f`，`porting-record.py --base backup/pre-16k-4k-baseline` exit 0）、`ShengUfs @ 1157f089`、`QcaBluetooth @ 0c6cc456`：`[arch] page_size = 16384`、`CONFIG_XNU_NATIVE_16K=y`、`CONFIG_XNU_NATIVE_CS_HASH_CACHE=n`、`outside-kept` `0xd0000000:0x14000`、`vm_compression_limit=163840`（2.5 GiB）、移除 `cs-lazy=1`、`BootLog` 打印 `page=%uK tcr=`、全量外设驱动与 16 KiB 签名对齐。
+- **`cd88cg23-16k` 端到端构建与深度离线二进制审计（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并干净卸载）**：
+  - **16K `uefi-sheng`**：`SILICIUM_UEFI.fd`（`3,145,728 B`，SHA-256 `feac1b7f...`，LZMA FV `+0x7e030` 实证内含新版 32 MiB `DarwinBoot`）与 `UniXNU/out/flash/boot-bigwin-cd88cg23-16k-uefi-12g.img`（`1,204,224 B`，SHA-256 `0302262f...`）；
+  - **16K 内核 `kernel.macho`（`143,917,056 B`，预链接 `4b5e7a64...`，封装 `807efd17...`）**：187/187 补丁 0-fuzz、20/20 驱动零未解析符号、`check-kernel-archive-flags.py` OK、段余量 **`__TEXT +7,120 B` / `__DATA +18,216 B`**；反汇编实证 `TCR_EL1_BOOT = 0x000800326519a511`（`TG0=2`/`TG1=1`/`T0SZ=17`/`T1SZ=25`）、`TTBR1 = _bootstrap_pagetables + 0x4000`、L1 `lsr #36` / L2 `lsr #25` / 32 MiB 步进、`_pmap_pt_attr_16k_kern` 存在、`_unixnu_kernel_stack_shift = 0`、`_cs_native4k_lazy = 0` 且无 `cs-lazy=1`；
+  - **用户态插件与校验**：`NGPUADD2` `kernel.macho.gpuaddon`（`38,482,200 B`，449 项，SHA-256 `5ee60289...`）内 **23/23 Mach-O 全部 `codesign --verify --strict` 通过且 100% 为 `Page size=16384`**，**23/23 CDHash 全中 `kernel.macho.trustcache` Module 4（`missing=0`，含 `NativeAdrenoMetal` `c124f03e...`）**，含 6/6 CoreFP `.so`；`kernel.macho.adt` 实证 `0x240000000` / `0x8c0000000` / `0xd0000000+0x14000`；复用既有 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830`（无需重做 Data / 清 `userdata`）；
+  - **RAM 启动镜像（各 `210,919,424 B`，参数 `952 B <= 1000 B`，`vm_compression_limit=163840`，均嵌入新版 32 MiB `uefi-sheng`）**：
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg23-16k-diag-12g.img`（SHA-256 `a5c2cdba...`）
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg23-16k-acd-12g.img`（SHA-256 `69f348b0...`）
+  - **外置盘更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg23-16k/`（`SHA256SUMS.txt` **13/13 OK**，含 `README-16K-DUALBOOT.txt` 与更新后的 `.bat` 脚本；原 `macos-27-stage-cd88cg22/` 复验 12/12 OK 未改动）。
+- **下一步（待用户授权上机）**：先用 RAM 启动镜像 `boot-v4-payload.bigwin-cd88cg23-16k-diag-12g.img`（零刷写，已自带 32 MiB 16K `uefi-sheng`）实机首测 `page=16K` / `NativeMetal` / Data 挂载与全外设；若后续要经双系统菜单启动 16K，须先从 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 重编并更新双系统 `boot_a` `UEFI-sheng.img` 并将 `unixnu.toml` 中 `vm_compression_limit` 改为 `163840`。
 
 ### 0-usbc-dp-external-display-20261217. 原生 USB-C DisplayPort 外接扩展屏 3 阶段全量实现并完成主机与 `arm64e` PAC vtable 验测（Not run on hardware，全部隔离 worktree 本地提交未推送，2026-12-17）
 
