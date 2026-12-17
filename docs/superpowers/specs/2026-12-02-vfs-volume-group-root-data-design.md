@@ -1,8 +1,30 @@
 # 设计文档：macOS 27.3 独立 APFS 容器下的 VFS 系统/数据卷组根治方案（方向 B）
 
-日期：2026-12-02  
-状态：**设计落盘（暂不实施）**——App Store 已装识别当前先以方向 A（`appstoreagent` 8 字节 `text_fixups`）快速止血，本文为后续在内核 VFS 层根治“System 与 Data 分属独立 APFS 容器、未形成原生 VFS 卷组”的完整架构设计与验收规范。  
+日期：2026-12-02（实机勘误与方案 B 实施落地：2026-12-17）
+状态：**方案 B 已实现主机侧补丁与单测（默认 `owner-vg-vfs=0`，待单变量 RAM 启动上机验收）**——App Store 已装识别此前先以方向 A（`appstoreagent` 8 字节 `text_fixups`）快速止血，本文为内核 VFS 层根治“System 与 Data 分属独立 APFS 容器、未形成原生 VFS 卷组”的完整架构设计与验收规范。
 关联记录：[`HANDOFF.md`](../../../HANDOFF.md)（第 16 条）、[`2026-11-26-complete-system-disk-design-draft.md`](2026-11-26-complete-system-disk-design-draft.md)
+
+---
+
+## 0. 2026-12-17 实机核实勘误（修正下文 4 处初始设计假设）
+
+在落地 [`macos-owner-volume-group-vfs.patch`](../../../UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-owner-volume-group-vfs.patch) 前，经真机 Apple Silicon macOS 与在线平板逐字段实测，发现下文 §4.1–§4.3 初始草稿中有 **4 处关键细节**须按实测结果修正（实际补丁与单测均以此处勘误为准）：
+
+1. **`sys_base`（`Macintosh HD`）在磁盘上原生已带 `0x0FFFFFFF` 前缀，实际与 `data_mp` 撞号的是上层 `sys_top`（`SystemCryptex`）**：
+   - 平板实测 `Macintosh HD`（`sys_base`）非根 inode 原生即为 `0x0fffffff...`（如 `/System/Applications` = `0x0fffffff00000019`、`/usr/bin/true` = `0x0fffffff000b512c`，采样 1,351 条全部如此），而上层 `sys_top`（`SystemCryptex`）原始 inode 为 `0x10..`。
+   - 因此实际编码规则调整为（取代 §4.1 原始分配）：
+     - `sys_base` 非根：原生 `0x0FFFFFFF...`（除 `0x0FFFFFFF00000002` 外）**原样保留**，反查直接 `VFS_VGET(sys_base, objid)`；罕见低 32 位条目兜底映射到 `0x0FFFFFFD00000000ULL | low`；
+     - `sys_top` 非根：映射到 `0x0FFFFFFE00000000ULL | low`；
+     - `data_mp` 根（`2`）：映射到 `0x0FFFFFFF00000002ULL`；`data_mp` 非根原样保留；`/` 根保持 `2`。
+   - 由此 `getdirentries64` 仅需对 `sys_top` 做内核态缓冲重写（且限幅 64 KiB 防大缓冲 OOM），`sys_base` 与 `data_mp` 均零开销直通（与真机 Apple Silicon macOS 实测 `__getdirentries64("/System/Volumes/Data")` 保留 `.`/`..` = `2` 一致）。
+2. **`VFMLINKTARGET` 父 ID 由 XNU `vattr_get_alt_data()` 自动覆盖，编码函数保持无状态 100% 幂等**：
+   - XNU `bsd/vfs/vfs_attrlist.c` 的 `vattr_get_alt_data()` 已内置 `VFMLINKTARGET` 父 ID 覆盖逻辑，触发条件恰好是 `lva.va_fsid == (uint32_t)vp->v_mount->mnt_vfsstat.f_fsid.val[0]`。统一 `vnode_getattr` 的 `va_fsid = data_fsid` 后，所有顶层 firmlink（如 `/Applications` → `parentid = 2`）与嵌套 firmlink（如 `/System/Library/Caches` → `parentid = /System/Library 编码 ID`）自动生效，无需在 `encode_ino` 中引入 `is_parent` 特判。
+3. **非 firmlink 的 Data 顶层目录 `parentid` 应为 `0x0FFFFFFF00000002`（Data 根），而非 `2`**：
+   - 真机 Apple Silicon macOS 实测 `/System/Volumes/Data/System` 与 `/System/Volumes/Data/usr`（本身不是 firmlink，仅其子目录为 firmlink）的 `parentid` 为 `0x0FFFFFFF00000002`（Data 根），而非 `2`；去掉 §4.1 的 `is_parent` 特判后，`native_vg_encode_ino(DATA, 2) == 0x0FFFFFFF00000002ULL` 精确匹配真机行为。
+4. **`ATTR_CMN_DEVID/FSID` 与 `ATTR_CMNEXT_REALDEVID/REALFSID` 分离 + `vn_stat_noauth` 协同**：
+   - 真机实测 System 卷对象的 `st_dev` / `ATTR_CMN_DEVID` / `ATTR_CMN_FSID` 为 **Data 卷 `fsid`**，而 `ATTR_CMNEXT_REALDEVID` / `ATTR_CMNEXT_REALFSID` / `getattrlist(..., FSOPT_RETURN_REALDEV)` / `getvolattrlist` / `statfs("/")` / `proc_pidfdinfo.vi_fsid` 保持 **System 真实 `fsid`**。
+   - 必须同步调整 `bsd/vfs/vfs_attrlist.c`（`attr_pack_common` 中未带 `FSOPT_RETURN_REALDEV` 时优先打包 `data_fsid`，不被 `union_top` 盖回 `sys_top`）与 `bsd/vfs/vfs_vnops.c`（`vn_stat_noauth` 在 VFS 卷组激活时跳过 `macos-union-one-volume.patch` 把 `sys_base` `st_dev` 改回 `sys_top` 的逻辑）。
+   - 此外，为严格满足 `kernel.macho` `__DATA` 余量预算，实现采用单一 `kalloc_data()` 上下文指针（仅占 **8 B `__DATA,__bss`**）与单一合并只读 sysctl `vfs.owner_vg_vfs`（返回 `"<active> vget=<n> dirent=<n> anom=<n>"`），配套在线验收脚本 [`scripts/verify-vg-vfs-live.py`](../../../scripts/verify-vg-vfs-live.py) 与主机 ASan/UBSan 单测 [`UniXNU/tests/macos/test_owner_volume_group_vfs.py`](../../../UniXNU/tests/macos/test_owner_volume_group_vfs.py)。
 
 ---
 
