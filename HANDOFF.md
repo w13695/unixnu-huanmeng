@@ -29,6 +29,14 @@
   - 主机 ASan/UBSan `-Werror`：`check-sheng-dp-host.py`（147×2）、`check-display-standby-host.py`（538×2）、`check-log-formats.py`（150）、`check-battery-host.py`（16,073+25）、`check-backlight-curve-host.py`（653,246）、`QcomDwc3/tests/ucsi_host.cpp`、`ShengUfs/tests/{check_root_path_host.py,SmmuTakeover.cpp}`、`py_compile build-gop-legacy-display-27.py`；
   - 真实 `arm64e-apple-macos27.0 -mkernel -Os -fno-c++-static-destructors -Wall -Wextra -Werror` 编译 `ShengDp.o`、`ShengDisplayStandby.o`、`ShengExternalDisplay.o`、`AppleARMBacklight.o`、`LegacyDisplayProbe.o` 全 0 告警；`llvm-objcopy` late-init 与 `legacy-display-26C5035r.json` **483/483 槽 PAC vtable 校验全过**（31 owned / 194 orig / 258 kernel）；新增 `__DATA` 合计 ~196 B（占 `+1,720 B` 余量约 11%），新增 `__TEXT` 非代码合计 ≤2.5 KiB（字符串合并后约 1.6 KiB，占 `+5,640 B` 余量约 28%）。
 - **下一步**：待外置盘 `/Volumes/12873` 接回且天气排查告一段落后，合入或直接以 `UniXNU-sheng-feat-usbc-dp` 构建测试镜像，按 `dp=1`（AUX/EDID）→ `dp=2`（Link Training + TPG 彩条，直连线 4-lane 与扩展坞 2-lane+USB 双测）→ `dp=3`（macOS 原生扩展屏 `/arm-io/dispext0`）逐级实机验证。
+- **`cd88dp1` 实机测试镜像与外置盘双系统更新包已完成构建与离线验签（Not run on hardware，`/Volumes/UniXNUBuild` 已验证并干净卸载，2026-12-17）**：
+  - 预链接内核 `kernel.macho`（`143,949,824 B`，SHA-256 `31a7cbf3...`，已只读备份 `kernel.macho.cd88dp1-31a7cbf3`；原 `cd88cg20` 内核已只读备份 `kernel.macho.cd88cg20-6732cff1`）：真实 `build-gop-legacy-display-27.py` 确认 `ExternalDisplay: 31 owned, __ZTV20ShengExternalDisplay matches all 483 original diversities`、`USB: 299 original bindings`、`PASS: ShengUfs`，`XnuPrelink` 段布局一次通过，`NativeMetal`（`eaadda4`）CDHash `3b35e7dd...` 写入 trustcache（`True`），含 CoreFP `.so`；
+  - RAM-boot 镜像（各 `210,919,424 B`，位于 `UniXNU/out/flash/`）：
+    - `boot-v4-payload.bigwin-cd88dp1-acd-12g.img`（`dp=0` 基线，995 B 参数，SHA-256 `8590fab4...`）
+    - `boot-v4-payload.bigwin-cd88dp1-dp1-12g.img`（`dp=1` Phase 1 AUX/EDID，1000 B 参数，SHA-256 `095f898b...`）
+    - `boot-v4-payload.bigwin-cd88dp1-dp2-12g.img`（`dp=2` Phase 2 Link+TPG，1000 B 参数，SHA-256 `e890a6e4...`）
+    - `boot-v4-payload.bigwin-cd88dp1-dp3-12g.img`（`dp=3` Phase 3 全量外接扩展屏，1000 B 参数，SHA-256 `7849dea5...`）
+  - 双系统外置盘更新包：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88dp1/`（`SHA256SUMS.txt` 15/15 OK；含 `1-Update-MacOS-Payloads-cd88dp1.bat`、`2-Set-DP-Mode-1-EDID.bat`、`3-Set-DP-Mode-2-TPG.bat`、`4-Set-DP-Mode-3-ExtDisplay.bat`、`5-Set-DP-Mode-0-Off.bat`、`6-Fix-MacOS-Reboot-To-Menu.bat`）；`state.json` 已恢复指向 `UniXNU-sheng`，`UniXNU-sheng-feat-usbc-dp` 临时软链已清理干净。
 
 ### 0-weather-freeze-20261217. 天气 App 触发整机冻结后自动重启进引导菜单：**未解决**，cd88cg19 的两处修复实机无效（On hardware，2026-12-17）
 
