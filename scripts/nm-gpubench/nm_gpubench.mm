@@ -90,6 +90,69 @@ vertex OrderV order_vs(uint vid [[vertex_id]],
 fragment float4 order_fs(OrderV in [[stage_in]], float4 fb [[color(0)]]) {
     return fb * 0.5 + in.color * 0.5;
 }
+
+// Cross-CB UBO sync: GPU updates UboChain in compute, then fragment reads it as constant UBO.
+struct UboChain {
+    uint4 state;
+    float4 color;
+};
+kernel void ubo_step_cs(constant UboChain &in_u [[buffer(0)]],
+                        device UboChain &out_u [[buffer(1)]],
+                        constant uint4 &step_cfg [[buffer(2)]],
+                        uint gid [[thread_position_in_grid]]) {
+    if (gid > 0u) return;
+    uint s0 = (in_u.state.x * 1664525u + 1013904223u) ^ step_cfg.x;
+    uint s1 = (in_u.state.y * 22695477u + 1u) ^ step_cfg.y;
+    uint s2 = (in_u.state.z ^ (s0 >> 7)) + step_cfg.z;
+    uint s3 = in_u.state.w + 1u;
+    out_u.state = uint4(s0, s1, s2, s3);
+    // Keep colour at mid-code (k + 0.5) / 255 so 50% fixed-function blend stays tie-free.
+    float r = (float(s0 & 254u) + 0.5f) * (1.0f / 255.0f);
+    float g = (float(s1 & 254u) + 0.5f) * (1.0f / 255.0f);
+    float b = (float(s2 & 254u) + 0.5f) * (1.0f / 255.0f);
+    out_u.color = float4(r, g, b, 0.5f);
+}
+fragment float4 ubo_color_fs(constant UboChain &u [[buffer(0)]],
+                             constant float4 &bias [[buffer(1)]]) {
+    // bias.a selects u.color directly (bias = 0) while exercising staged constant bytes.
+    return float4(u.color.rgb + bias.rgb, u.color.a);
+}
+
+// CS_IND + Tier-2 Argument Buffer compute kernels (64x1x1 and 8x8x1).
+struct CsArgBuf {
+    const device uint *src [[id(0)]];
+    device uint *dst [[id(1)]];
+    constant uint4 *params [[id(2)]];
+};
+inline uint cs_mix(uint v, uint k0, uint k1) {
+    v ^= v >> 16;
+    v *= 0x7feb352du;
+    v ^= k0;
+    v ^= v >> 15;
+    v *= 0x846ca68bu;
+    v += k1;
+    v ^= v >> 16;
+    return v;
+}
+kernel void cs_ind_argbuf_64x1(constant CsArgBuf &args [[buffer(0)]],
+                               uint gid [[thread_position_in_grid]]) {
+    uint4 p = args.params[0];
+    if (gid >= p.x) return;
+    uint v = args.src[gid];
+    v = cs_mix(v, p.y ^ gid, p.z);
+    v = cs_mix(v, p.w, p.y + gid);
+    args.dst[gid] = v;
+}
+kernel void cs_ind_argbuf_8x8(constant CsArgBuf &args [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    uint4 p = args.params[0];
+    if (gid.x >= p.x || gid.y >= p.y) return;
+    uint idx = gid.y * p.x + gid.x;
+    uint v = args.src[idx];
+    v = cs_mix(v, p.z ^ idx, p.w);
+    v = cs_mix(v, p.w ^ (gid.x * 131u + gid.y * 17u), p.z);
+    args.dst[idx] = v;
+}
 )MSL";
 
 // ============================================================================
@@ -313,6 +376,12 @@ struct Ctx {
     id<MTLRenderPipelineState> pFetch;        // BGRA8, [[color(0)]] affine blend
     id<MTLRenderPipelineState> pBlur;         // RGBA8, box blur
     id<MTLRenderPipelineState> pOrder;        // BGRA8, single-draw order test
+    id<MTLRenderPipelineState> pUboBlend;     // BGRA8, fixed-function 50% blend reading UboChain UBO
+    id<MTLComputePipelineState> cpUboStep;    // Compute kernel updating UboChain across CBs
+    id<MTLComputePipelineState> cpCsInd64;    // CS_IND 64x1x1 + Tier-2 ArgBuf
+    id<MTLComputePipelineState> cpCsInd8x8;   // CS_IND 8x8x1 + Tier-2 ArgBuf
+    id<MTLFunction> fnCsInd64;
+    id<MTLFunction> fnCsInd8x8;
     id<MTLDepthStencilState> dsLessEqual;
 };
 
@@ -366,6 +435,18 @@ void initContext(Ctx &c) {
     c.pFetch = makePipeline(c, "fs_tri_vs", "fetch_affine_fs", bgra, BlendMode::None);
     c.pBlur = makePipeline(c, "fs_tri_vs", "blur_fs", MTLPixelFormatRGBA8Unorm, BlendMode::None);
     c.pOrder = makePipeline(c, "order_vs", "order_fs", bgra, BlendMode::None);
+    c.pUboBlend = makePipeline(c, "fs_tri_vs", "ubo_color_fs", bgra, BlendMode::HalfSrcAlpha);
+    auto makeCompute = [&](id<MTLFunction> fn, const char *name) -> id<MTLComputePipelineState> {
+        NSError *ce = nil;
+        id<MTLComputePipelineState> p = [c.dev newComputePipelineStateWithFunction:fn error:&ce];
+        if (!p) fail(std::string("compute pipeline ") + name, ce);
+        return p;
+    };
+    c.cpUboStep = makeCompute(function(c, "ubo_step_cs"), "ubo_step_cs");
+    c.fnCsInd64 = function(c, "cs_ind_argbuf_64x1");
+    c.fnCsInd8x8 = function(c, "cs_ind_argbuf_8x8");
+    c.cpCsInd64 = makeCompute(c.fnCsInd64, "cs_ind_argbuf_64x1");
+    c.cpCsInd8x8 = makeCompute(c.fnCsInd8x8, "cs_ind_argbuf_8x8");
     MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
     dd.depthCompareFunction = MTLCompareFunctionLessEqual;
     dd.depthWriteEnabled = YES;
@@ -1265,6 +1346,375 @@ struct FetchBlendOrder : Scenario {
     }
 };
 
+// ----------------------------------------------------------------------------
+// G. heap_small_rt_batch (<32K px MTLHeap RT batch — validates PR #75 TILE6_3)
+// ----------------------------------------------------------------------------
+
+struct HeapSmallRtBatch : Scenario {
+    static constexpr int W = 128, H = 128, COUNT = 32;  // 16,384 px (< 32K px threshold)
+    id<MTLHeap> heap;
+    std::vector<id<MTLTexture>> targets;
+    std::vector<MTLRenderPassDescriptor *> rpClear, rpLoad;
+    id<MTLBuffer> readback;
+    RGBA clearCols[COUNT], blend0[COUNT], blend1[COUNT];
+
+    const char *name() const override { return "heap_small_rt_batch"; }
+    const char *desc() const override {
+        return "32 x 128x128 (16,384 px < 32K px) BGRA8 private render targets suballocated from one MTLHeap; "
+               "each CB encodes Clear+Store then Load+Store 50% blend across all 32 small RTs (PR #75 TILE6_3 path)";
+    }
+    void setup(Ctx &c) override {
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                      width:W
+                                                                                     height:H
+                                                                                  mipmapped:NO];
+        td.storageMode = MTLStorageModePrivate;
+        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        MTLSizeAndAlign sa = [c.dev heapTextureSizeAndAlignWithDescriptor:td];
+        size_t stride = alignUp(sa.size, std::max<size_t>(sa.align, 4096));
+        MTLHeapDescriptor *hd = [MTLHeapDescriptor new];
+        hd.storageMode = MTLStorageModePrivate;
+        hd.type = MTLHeapTypeAutomatic;
+        hd.hazardTrackingMode = MTLHazardTrackingModeTracked;
+        hd.size = stride * (size_t)COUNT + 65536;
+        heap = [c.dev newHeapWithDescriptor:hd];
+        if (!heap) fail("newHeapWithDescriptor failed for heap_small_rt_batch");
+        targets.reserve(COUNT);
+        rpClear.reserve(COUNT);
+        rpLoad.reserve(COUNT);
+        for (int i = 0; i < COUNT; ++i) {
+            id<MTLTexture> t = [heap newTextureWithDescriptor:td];
+            if (!t) fail("MTLHeap newTextureWithDescriptor failed at index " + std::to_string(i));
+            targets.push_back(t);
+            uint32_t h0 = hash32((uint32_t)i * 3u + 11u);
+            uint32_t h1 = hash32((uint32_t)i * 3u + 12u);
+            uint32_t h2 = hash32((uint32_t)i * 3u + 13u);
+            clearCols[i] = RGBA{(float)(h0 & 255u) / 255.f, (float)((h0 >> 8) & 255u) / 255.f,
+                                (float)((h0 >> 16) & 255u) / 255.f, 1.f};
+            blend0[i] = RGBA{mid8((int)(h1 & 254u)), mid8((int)((h1 >> 8) & 254u)), mid8((int)((h1 >> 16) & 254u)), 0.5f};
+            blend1[i] = RGBA{mid8((int)(h2 & 254u)), mid8((int)((h2 >> 8) & 254u)), mid8((int)((h2 >> 16) & 254u)), 0.5f};
+            rpClear.push_back(colorPass(t, MTLLoadActionClear, MTLStoreActionStore, clearCols[i]));
+            rpLoad.push_back(colorPass(t, MTLLoadActionLoad, MTLStoreActionStore, clearCols[i]));
+        }
+        readback = makeBuffer(c, (size_t)COUNT * W * H * 4);
+    }
+    void encode(Ctx &c, id<MTLCommandBuffer> cb) {
+        for (int i = 0; i < COUNT; ++i) {
+            id<MTLRenderCommandEncoder> e0 = [cb renderCommandEncoderWithDescriptor:rpClear[(size_t)i]];
+            [e0 setRenderPipelineState:c.pBlend];
+            [e0 setFragmentBytes:&blend0[i] length:sizeof(RGBA) atIndex:0];
+            drawFullScreen(e0);
+            [e0 endEncoding];
+
+            id<MTLRenderCommandEncoder> e1 = [cb renderCommandEncoderWithDescriptor:rpLoad[(size_t)i]];
+            [e1 setRenderPipelineState:c.pBlend];
+            [e1 setFragmentBytes:&blend1[i] length:sizeof(RGBA) atIndex:0];
+            drawFullScreen(e1);
+            [e1 endEncoding];
+        }
+    }
+    void run(Ctx &c, const Config &cfg, Result &r) override {
+        r.timed = true;
+        r.samples = runTimed(c, cfg, [&](id<MTLCommandBuffer> cb) { encode(c, cb); });
+        // Read back all 32 small heap RTs and verify every pixel.
+        id<MTLCommandBuffer> cb = [c.q commandBuffer];
+        const size_t texBytes = (size_t)W * H * 4;
+        for (int i = 0; i < COUNT; ++i) {
+            blitTextureToBuffer(cb, targets[(size_t)i], MTLOriginMake(0, 0, 0), MTLSizeMake(W, H, 1),
+                                readback, (size_t)i * texBytes, W * 4);
+        }
+        submitWait(cb, "heap_small_rt_batch readback");
+        Cmp cmp;
+        const uint8_t *base = (const uint8_t *)readback.contents;
+        for (int i = 0; i < COUNT; ++i) {
+            int exp[4];
+            clearToBytes(clearCols[i], exp);
+            exp[0] = blendHalf(blendHalf(exp[0], blend0[i].r), blend1[i].r);
+            exp[1] = blendHalf(blendHalf(exp[1], blend0[i].g), blend1[i].g);
+            exp[2] = blendHalf(blendHalf(exp[2], blend0[i].b), blend1[i].b);
+            const uint8_t *px = base + (size_t)i * texBytes;
+            for (int p = 0; p < W * H; ++p) {
+                int got[4];
+                loadBGRA(px + p * 4, got);
+                cmp.add(got, exp, 2);
+            }
+        }
+        r.pass = cmp.wrong == 0;
+        r.correctness.set("targets", JV::integer(COUNT)).set("width", JV::integer(W)).set("height", JV::integer(H))
+            .set("pixels_per_target", JV::integer(W * H))
+            .set("checked_pixels", JV::integer(cmp.checked)).set("wrong_pixels", JV::integer(cmp.wrong))
+            .set("max_abs_err", JV::integer(cmp.maxErr)).set("tolerance", JV::integer(2));
+        r.verdict = "wrong " + fmtCount(cmp.wrong, cmp.checked) + " px across " + std::to_string(COUNT) +
+                    " heap RTs, max_err " + std::to_string(cmp.maxErr);
+    }
+};
+
+// ----------------------------------------------------------------------------
+// H. cross_cb_ubo_sync (cross-CB UBO write-after-read / read-after-write sync)
+// ----------------------------------------------------------------------------
+
+struct CrossCbUboSync : Scenario {
+    static constexpr int W = 256, H = 256, CHAIN = 16;
+    struct UboChain {
+        uint32_t state[4];
+        float color[4];
+    };
+    static_assert(sizeof(UboChain) == 32, "UboChain layout");
+    id<MTLTexture> target;
+    id<MTLBuffer> uboBuf[CHAIN + 1];
+    id<MTLBuffer> readback;
+    MTLRenderPassDescriptor *rpClear, *rpLoad;
+    RGBA clear = {32 / 255.f, 96 / 255.f, 160 / 255.f, 1.f};
+    uint32_t stepCfg[CHAIN][4];
+
+    const char *name() const override { return "cross_cb_ubo_sync"; }
+    const char *desc() const override {
+        return "16 chained command buffers per iteration: each CB computes a new 32B UBO from the previous CB's "
+               "UBO output and immediately binds it as a fragment constant UBO on a 256x256 BGRA8 target (PR #74 _gpuUboStageBo)";
+    }
+    static void seedInitialUbo(UboChain &u) {
+        u.state[0] = 0x13579bdfU; u.state[1] = 0x2468ace0U; u.state[2] = 0xdeadbeefU; u.state[3] = 0U;
+        u.color[0] = mid8(100); u.color[1] = mid8(150); u.color[2] = mid8(200); u.color[3] = 0.5f;
+    }
+    void setup(Ctx &c) override {
+        target = makeTexture(c, MTLPixelFormatBGRA8Unorm, W, H, MTLTextureUsageRenderTarget);
+        for (int i = 0; i <= CHAIN; ++i) uboBuf[i] = makeBuffer(c, 256);
+        readback = makeBuffer(c, (size_t)W * H * 4);
+        rpClear = colorPass(target, MTLLoadActionClear, MTLStoreActionStore, clear);
+        rpLoad = colorPass(target, MTLLoadActionLoad, MTLStoreActionStore, clear);
+        for (int k = 0; k < CHAIN; ++k) {
+            stepCfg[k][0] = hash32((uint32_t)k * 4u + 1u);
+            stepCfg[k][1] = hash32((uint32_t)k * 4u + 2u);
+            stepCfg[k][2] = hash32((uint32_t)k * 4u + 3u);
+            stepCfg[k][3] = (uint32_t)k;
+        }
+        UboChain initU;
+        seedInitialUbo(initU);
+        memcpy(uboBuf[0].contents, &initU, sizeof(initU));
+    }
+    Sample runOneChain(Ctx &c) {
+        const float zeroBias[4] = {0.f, 0.f, 0.f, 0.f};
+        id<MTLCommandBuffer> cbs[CHAIN];
+        uint64_t t0 = mach_absolute_time();
+        for (int k = 0; k < CHAIN; ++k) {
+            id<MTLCommandBuffer> cb = [c.q commandBuffer];
+            id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+            [ce setComputePipelineState:c.cpUboStep];
+            [ce setBuffer:uboBuf[k] offset:0 atIndex:0];
+            [ce setBuffer:uboBuf[k + 1] offset:0 atIndex:1];
+            [ce setBytes:stepCfg[k] length:sizeof(stepCfg[k]) atIndex:2];
+            [ce dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+            [ce endEncoding];
+
+            id<MTLRenderCommandEncoder> re = [cb renderCommandEncoderWithDescriptor:(k == 0 ? rpClear : rpLoad)];
+            [re setRenderPipelineState:c.pUboBlend];
+            [re setFragmentBuffer:uboBuf[k + 1] offset:0 atIndex:0];
+            [re setFragmentBytes:zeroBias length:sizeof(zeroBias) atIndex:1];
+            drawFullScreen(re);
+            [re endEncoding];
+            cbs[k] = cb;
+        }
+        uint64_t t1 = mach_absolute_time();
+        for (int k = 0; k < CHAIN; ++k) [cbs[k] commit];
+        [cbs[CHAIN - 1] waitUntilCompleted];
+        uint64_t t2 = mach_absolute_time();
+        double gpuSum = 0.0;
+        bool allGpuValid = true;
+        for (int k = 0; k < CHAIN; ++k) {
+            [cbs[k] waitUntilCompleted];
+            checkCompleted(cbs[k], "cross_cb_ubo_sync");
+            CFTimeInterval gs = cbs[k].GPUStartTime, ge = cbs[k].GPUEndTime;
+            if (gs != 0 && ge != 0) gpuSum += (ge - gs) * 1000.0;
+            else allGpuValid = false;
+        }
+        Sample s;
+        s.encodeMs = (double)(t1 - t0) * g_tick_ms;
+        s.wallMs = (double)(t2 - t1) * g_tick_ms;
+        if (allGpuValid) s.gpuMs = gpuSum;
+        return s;
+    }
+    void run(Ctx &c, const Config &cfg, Result &r) override {
+        for (int i = 0; i < cfg.warmup; ++i) {
+            @autoreleasepool { (void)runOneChain(c); }
+        }
+        r.timed = true;
+        r.samples.reserve((size_t)cfg.iters);
+        for (int i = 0; i < cfg.iters; ++i) {
+            @autoreleasepool { r.samples.push_back(runOneChain(c)); }
+        }
+        // Verification: fresh initial UBO, one 16-CB chain, read back final UBO + 256x256 RT.
+        UboChain cur;
+        seedInitialUbo(cur);
+        memcpy(uboBuf[0].contents, &cur, sizeof(cur));
+        (void)runOneChain(c);
+        id<MTLCommandBuffer> cbRb = [c.q commandBuffer];
+        blitTextureToBuffer(cbRb, target, MTLOriginMake(0, 0, 0), MTLSizeMake(W, H, 1), readback, 0, W * 4);
+        submitWait(cbRb, "cross_cb_ubo_sync readback");
+
+        // CPU reference matching ubo_step_cs + fixed-function 50% blend.
+        int expPx[4];
+        clearToBytes(clear, expPx);
+        for (int k = 0; k < CHAIN; ++k) {
+            uint32_t s0 = (cur.state[0] * 1664525U + 1013904223U) ^ stepCfg[k][0];
+            uint32_t s1 = (cur.state[1] * 22695477U + 1U) ^ stepCfg[k][1];
+            uint32_t s2 = (cur.state[2] ^ (s0 >> 7)) + stepCfg[k][2];
+            uint32_t s3 = cur.state[3] + 1U;
+            cur.state[0] = s0; cur.state[1] = s1; cur.state[2] = s2; cur.state[3] = s3;
+            double cr = ((double)(s0 & 254U) + 0.5) / 255.0;
+            double cg = ((double)(s1 & 254U) + 0.5) / 255.0;
+            double cb = ((double)(s2 & 254U) + 0.5) / 255.0;
+            expPx[0] = blendHalf(expPx[0], cr);
+            expPx[1] = blendHalf(expPx[1], cg);
+            expPx[2] = blendHalf(expPx[2], cb);
+        }
+        UboChain gotUbo;
+        memcpy(&gotUbo, uboBuf[CHAIN].contents, sizeof(gotUbo));
+        long long uboWrong = 0;
+        for (int i = 0; i < 4; ++i) if (gotUbo.state[i] != cur.state[i]) ++uboWrong;
+        Cmp cmp;
+        const uint8_t *px = (const uint8_t *)readback.contents;
+        for (int i = 0; i < W * H; ++i) {
+            int got[4];
+            loadBGRA(px + i * 4, got);
+            cmp.add(got, expPx, 2);
+        }
+        r.pass = (uboWrong == 0 && cmp.wrong == 0);
+        r.correctness.set("chain_length", JV::integer(CHAIN)).set("ubo_state_wrong_words", JV::integer(uboWrong))
+            .set("checked_pixels", JV::integer(cmp.checked)).set("wrong_pixels", JV::integer(cmp.wrong))
+            .set("max_abs_err", JV::integer(cmp.maxErr)).set("tolerance", JV::integer(2));
+        r.verdict = "ubo_wrong " + std::to_string(uboWrong) + "/4 words, wrong " + fmtCount(cmp.wrong, cmp.checked) +
+                    " px, max_err " + std::to_string(cmp.maxErr);
+    }
+};
+
+// ----------------------------------------------------------------------------
+// I. cs_indirect_argbuf_t2 (CS_IND 64x1x1 + 8x8x1 + Tier-2 Argument Buffers)
+// ----------------------------------------------------------------------------
+
+struct CsIndirectArgbufT2 : Scenario {
+    static constexpr uint32_t SIDE = 256;
+    static constexpr uint32_t ELEMS = SIDE * SIDE;  // 65,536 elements
+    static constexpr int PAIRS = 4;                 // 8 CS_IND dispatches per CB (4x 64x1x1 + 4x 8x8x1)
+    id<MTLBuffer> bufA, bufB, indirectBuf;
+    id<MTLBuffer> params64[PAIRS], params8x8[PAIRS];
+    id<MTLBuffer> argBuf64[PAIRS], argBuf8x8[PAIRS];
+    uint32_t cfg64[PAIRS][4], cfg8x8[PAIRS][4];
+
+    const char *name() const override { return "cs_indirect_argbuf_t2"; }
+    const char *desc() const override {
+        return "8 indirect compute dispatches per CB (4x CS_IND 64x1x1 + 4x CS_IND 8x8x1 over 65,536 u32 elements) "
+               "using Tier-2 MTLArgumentEncoder resource tables (validates PR #74 wave128 + ARGBUF_TP_PTR)";
+    }
+    static uint32_t csMix(uint32_t v, uint32_t k0, uint32_t k1) {
+        v ^= v >> 16;
+        v *= 0x7feb352du;
+        v ^= k0;
+        v ^= v >> 15;
+        v *= 0x846ca68bu;
+        v += k1;
+        v ^= v >> 16;
+        return v;
+    }
+    static uint32_t seedVal(uint32_t i) { return hash32(i ^ 0x5a5a1234u); }
+
+    void setup(Ctx &c) override {
+        bufA = makeBuffer(c, (size_t)ELEMS * sizeof(uint32_t));
+        bufB = makeBuffer(c, (size_t)ELEMS * sizeof(uint32_t));
+        // Indirect args buffer: slot 0 = {1024, 1, 1} for 64x1x1, slot 1 = {32, 32, 1} for 8x8x1
+        indirectBuf = makeBuffer(c, 2 * sizeof(MTLDispatchThreadgroupsIndirectArguments));
+        auto *ind = (MTLDispatchThreadgroupsIndirectArguments *)indirectBuf.contents;
+        ind[0] = MTLDispatchThreadgroupsIndirectArguments{{ELEMS / 64u, 1u, 1u}};
+        ind[1] = MTLDispatchThreadgroupsIndirectArguments{{SIDE / 8u, SIDE / 8u, 1u}};
+
+        id<MTLArgumentEncoder> enc64 = [c.fnCsInd64 newArgumentEncoderWithBufferIndex:0];
+        id<MTLArgumentEncoder> enc8 = [c.fnCsInd8x8 newArgumentEncoderWithBufferIndex:0];
+        if (!enc64 || !enc8) fail("newArgumentEncoderWithBufferIndex:0 returned nil");
+
+        for (int p = 0; p < PAIRS; ++p) {
+            cfg64[p][0] = ELEMS;
+            cfg64[p][1] = hash32((uint32_t)p * 8u + 101u);
+            cfg64[p][2] = hash32((uint32_t)p * 8u + 102u);
+            cfg64[p][3] = hash32((uint32_t)p * 8u + 103u);
+            params64[p] = makeBuffer(c, sizeof(cfg64[p]));
+            memcpy(params64[p].contents, cfg64[p], sizeof(cfg64[p]));
+
+            argBuf64[p] = makeBuffer(c, enc64.encodedLength);
+            [enc64 setArgumentBuffer:argBuf64[p] offset:0];
+            [enc64 setBuffer:bufA offset:0 atIndex:0];
+            [enc64 setBuffer:bufB offset:0 atIndex:1];
+            [enc64 setBuffer:params64[p] offset:0 atIndex:2];
+
+            cfg8x8[p][0] = SIDE;
+            cfg8x8[p][1] = SIDE;
+            cfg8x8[p][2] = hash32((uint32_t)p * 8u + 201u);
+            cfg8x8[p][3] = hash32((uint32_t)p * 8u + 202u);
+            params8x8[p] = makeBuffer(c, sizeof(cfg8x8[p]));
+            memcpy(params8x8[p].contents, cfg8x8[p], sizeof(cfg8x8[p]));
+
+            argBuf8x8[p] = makeBuffer(c, enc8.encodedLength);
+            [enc8 setArgumentBuffer:argBuf8x8[p] offset:0];
+            [enc8 setBuffer:bufB offset:0 atIndex:0];
+            [enc8 setBuffer:bufA offset:0 atIndex:1];
+            [enc8 setBuffer:params8x8[p] offset:0 atIndex:2];
+        }
+        uint32_t *a = (uint32_t *)bufA.contents;
+        for (uint32_t i = 0; i < ELEMS; ++i) a[i] = seedVal(i);
+    }
+
+    void encode(Ctx &c, id<MTLCommandBuffer> cb) {
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce useResource:bufA usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        [ce useResource:bufB usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        for (int p = 0; p < PAIRS; ++p) {
+            [ce useResource:params64[p] usage:MTLResourceUsageRead];
+            [ce setComputePipelineState:c.cpCsInd64];
+            [ce setBuffer:argBuf64[p] offset:0 atIndex:0];
+            [ce dispatchThreadgroupsWithIndirectBuffer:indirectBuf
+                                  indirectBufferOffset:0
+                                 threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+
+            [ce useResource:params8x8[p] usage:MTLResourceUsageRead];
+            [ce setComputePipelineState:c.cpCsInd8x8];
+            [ce setBuffer:argBuf8x8[p] offset:0 atIndex:0];
+            [ce dispatchThreadgroupsWithIndirectBuffer:indirectBuf
+                                  indirectBufferOffset:sizeof(MTLDispatchThreadgroupsIndirectArguments)
+                                 threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        }
+        [ce endEncoding];
+    }
+
+    void run(Ctx &c, const Config &cfg, Result &r) override {
+        r.timed = true;
+        r.samples = runTimed(c, cfg, [&](id<MTLCommandBuffer> cb) { encode(c, cb); });
+        // Fresh seed -> one untimed verification CB -> exact per-element comparison.
+        uint32_t *a = (uint32_t *)bufA.contents;
+        for (uint32_t i = 0; i < ELEMS; ++i) a[i] = seedVal(i);
+        id<MTLCommandBuffer> cb = [c.q commandBuffer];
+        encode(c, cb);
+        submitWait(cb, "cs_indirect_argbuf_t2 verification");
+
+        long long wrong = 0;
+        const uint32_t *got = (const uint32_t *)bufA.contents;
+        for (uint32_t i = 0; i < ELEMS; ++i) {
+            uint32_t v = seedVal(i);
+            uint32_t gx = i % SIDE, gy = i / SIDE;
+            for (int p = 0; p < PAIRS; ++p) {
+                v = csMix(v, cfg64[p][1] ^ i, cfg64[p][2]);
+                v = csMix(v, cfg64[p][3], cfg64[p][1] + i);
+                v = csMix(v, cfg8x8[p][2] ^ i, cfg8x8[p][3]);
+                v = csMix(v, cfg8x8[p][3] ^ (gx * 131u + gy * 17u), cfg8x8[p][2]);
+            }
+            if (got[i] != v) ++wrong;
+        }
+        r.pass = wrong == 0;
+        r.correctness.set("elements", JV::integer(ELEMS)).set("dispatch_pairs", JV::integer(PAIRS))
+            .set("argbuf_tier", JV::integer((long long)c.dev.argumentBuffersSupport + 1))
+            .set("wrong_elements", JV::integer(wrong));
+        r.verdict = "wrong " + fmtCount(wrong, ELEMS) + " u32 elements across " + std::to_string(PAIRS * 2) +
+                    " CS_IND dispatches (tier " + std::to_string((long long)c.dev.argumentBuffersSupport + 1) + ")";
+    }
+};
+
 // ============================================================================
 // Output
 // ============================================================================
@@ -1334,6 +1784,7 @@ void usage(FILE *f) {
             "  --json PATH  write the JSON document to PATH instead of stdout\n"
             "scenarios: pass_fusion_plain_1k fetch_blend_heavy blur_chain_offscreen pass_fusion_matrix\n"
             "           optc_boundary_sentinel optc_rt_sentinel fetch_blend_order\n"
+            "           heap_small_rt_batch cross_cb_ubo_sync cs_indirect_argbuf_t2\n"
             "Human summary goes to stderr. Exit status: 0 all pass, 1 a check failed/errored, 2 usage, 3 no device.\n");
 }
 
@@ -1381,6 +1832,9 @@ int main(int argc, char **argv) {
         all.emplace_back(new OptcSentinel(false));
         all.emplace_back(new OptcSentinel(true));
         all.emplace_back(new FetchBlendOrder);
+        all.emplace_back(new HeapSmallRtBatch);
+        all.emplace_back(new CrossCbUboSync);
+        all.emplace_back(new CsIndirectArgbufT2);
         for (const std::string &n : cfg.only) {
             bool known = std::any_of(all.begin(), all.end(), [&](const auto &s) { return n == s->name(); });
             if (!known) { fprintf(stderr, "unknown scenario %s\n", n.c_str()); usage(stderr); return 2; }
