@@ -14,7 +14,19 @@
 
 ## 当前状态与最近里程碑
 
-### 0-cd88cg19-unified-20261217. 整合版 `cd88cg19` + 硬化版 `UEFI-sheng 2ef552a` 全量落地并完成离线审计（Not run on hardware，全部本地提交；仅 `UEFI-sheng 2ef552a` 经授权推 fork CI，2026-12-17）
+### 0-weather-freeze-20261217. 天气 App 触发整机冻结后自动重启进引导菜单：**未解决**，cd88cg19 的两处修复实机无效（On hardware，2026-12-17）
+
+- 详细记录、证据和对照测试矩阵：[`docs/issues/2026-12-17-weather-vfx-freeze-reset.md`](docs/issues/2026-12-17-weather-vfx-freeze-reset.md)。原始证据在 `UniXNU/out/boot-logs/weather-20261217/`（不入库）。
+- **cd88cg19 已上机**：打开天气约 5–12 秒后整机冻结，当天至少 10 次。`NativeMetal 2df79b9` 与 `UniXNU-sheng b58c19e` 没有解决问题，下一节第 1 条原来的"根因闭环"作废。
+- **目前能确定的**：
+  - 必须真的执行着色器才会触发；冻结时没有计算任务，在途的是天气 VFX 场景的渲染批次（1572×960 主场景或 252×96 城市卡片，还分不清是哪个）。
+  - 不是瞬时硬复位：整机在 2 秒内失去响应，约 40–50 秒后才自动重启。
+  - 实机确认 `uefi-watchdog=0` 时，复位后进 UEFI 菜单，不再被拉进 fastboot。触发复位的机制未查明。
+- **最新一组对照（17:44 / 17:50，同一次启动只差一个开关）**：跳过 3500 字以上的批次就正常，不跳过就冻结。这类批次绝大多数是 252×96 城市卡片加逐级缩小到 15×6 的模糊。两边各只有一次，且与更早在途的小批次对不上，还不能当作根因。
+- **内核侧先查挂起检测线程**：`nativeAdrenoHangcheck()` 在 GPU 卡住约 1–2.5 秒后读 GX 寄存器、做 `snapshot()`、再 `gpuRestart()`，打印之前冻结就不会留下日志。Gemini 方案的 N1、N3、K4a 已被实机记录否定，K3 可能性低，**不要按 K4a 改**。
+- **下一步**：Gemini 会话按文档的 C1a–C4 做不重编的对照测试（每次先得到用户同意），Claude 复核；之后再出只改内核的诊断镜像。`scripts/nm-hang-probe` 是 C3、C4 用的探针。
+
+### 0-cd88cg19-unified-20261217. 整合版 `cd88cg19` + 硬化版 `UEFI-sheng 2ef552a` 全量落地并完成离线审计（构建时的离线记录；cd88cg19 已于 2026-12-17 上机，天气冻结未解决，见上一节；全部本地提交；仅 `UEFI-sheng 2ef552a` 经授权推 fork CI，2026-12-17）
 
 - **本轮前已上机实测通过的 `cd88cg18` + `64e3bc7` / `819961e` 结论（On hardware PASS，7/8 项实测通过）**：
   - 物理内存 `hw.memsize = hw.memsize_usable = 11,259,899,904 B`（**`10.487 GiB`**，`+690.9 MiB`，`389,707` outside pages 0 refused，Windows 11 保持 `10.7 GiB`）；
@@ -23,7 +35,7 @@
   - 相册 iCloud 同步恢复正常（`AKS in=-6 -> rc=0x0`，`dasd` `Class C unlocked`，`cloudphotod` 正常下载，`mediaanalysisd` 跑通初次图库分析）；
   - 触控板三指左右切屏恢复正常；小米磁吸键盘 UEFI 菜单首次上机通过且正常移交 macOS。
 - **本轮新增合入并经独立验测通过的全部改动（整合打包进 `cd88cg19`，Not run on hardware）**：
-  1. **天气 App 黑屏硬重启根因闭环（Stage-1 `NativeMetal` + Stage-2 `UniXNU-sheng`）**：
+  1. **天气 App 黑屏硬重启的两处加固（Stage-1 `NativeMetal` + Stage-2 `UniXNU-sheng`；原写"根因闭环"，上机后证实未解决，见 `0-weather-freeze-20261217`）**：
      - 实机复核 3/3 确定性瞬时非 panic 硬复位（`SHLOG001 state=2`）并解码平板 `Weather` 崩溃前编译的 45 个 `.nmir3`；
      - **Stage-1（`NativeMetal` `2df79b9` + `59830b0` + `8368110`）**：对 `load_global` 无条件去 `ACCESS_CAN_SPECULATE`、默认去 `ACCESS_CAN_REORDER`（4 个 metallib 586 个着色器 `preamble_ldg=0`），缓存版本升至 **`air-to-nir-v116`** 自动失效旧 `.nmir3`；Render/Compute 首次提交强制绑定 `SP_{GFX,CS}_BINDLESS_BASE[2]/[3]`（永久保留全零槽位 0）；`gpuResourceID` 失败统一回退 `MTLResourceID{0}`；
      - **Stage-2（`UniXNU-sheng @ b58c19e`）**：`GpuIfpc.h` + `GpuPowerProbe.cpp` 增加 32 位 IRQ 安全自旋引用计数 `KEEPALIVE`、`ringRead()`/非 WPTR `ringWrite()` IFPC 门控（无法唤醒则 fail-closed 零裸 GX 访问）、禁止活 GMU+IFPC/ACD 下触发非 GMU `A740_RBBM_SW_RESET_CMD`、移除 `restoreIfpc()`、全部 `IOLog` 改字面量过 `check-log-formats.py`（444 项 ASan/UBSan/TSan PASS，净 `-8 B __DATA`）。
