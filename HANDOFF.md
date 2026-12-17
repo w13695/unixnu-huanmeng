@@ -14,6 +14,22 @@
 
 ## 当前状态与最近里程碑
 
+### 0-usbc-dp-external-display-20261217. 原生 USB-C DisplayPort 外接扩展屏 3 阶段全量实现并完成主机与 `arm64e` PAC vtable 验测（Not run on hardware，全部隔离 worktree 本地提交未推送，2026-12-17）
+
+- **查重（查过，没有现成 `sheng` 实现）**：核对上游 `UniXNU/*`、`CrossDarwin/*`、`rponeawa/*` 无 SM8550/`sheng` 原生 DP 栈；架构借鉴 `breezeczz/UniXNU-caihong`（SM8650 `PadDp` / `PadExternalDisplay` / `PadPmicGlink`），全部 SM8550 寄存器基址/时钟/PHY 表/DPU 9.0 目录独立按主线 Linux（`sm8550.dtsi`、`sm8550-xiaomi-sheng.dts`、`dispcc-sm8550.c`、`dpu_9_0_sm8550.h`、`dpu_hw_{ctl,intf,sspp}.c`、`phy-qcom-qmp-combo.c`、`dp_reg.h`、`ps5169.c`、`fsa4480.c`、`pmic_glink_altmode.c`）逐项核对，设计方案见 [`docs/superpowers/plans/2026-12-17-sheng-usbc-dp-external-display.md`](docs/superpowers/plans/2026-12-17-sheng-usbc-dp-external-display.md)。
+- **并行调试隔离**：全部改动位于独立 worktree，未触碰 `UniXNU-sheng/` 主检出与实机平板：
+  - `UniXNU-sheng-feat-usbc-dp`（分支 `feat/usbc-dp-external-display`，基线 `3c100e7`）：
+    - Phase 1 `a154310`：PMIC GLINK AltMode（owner `32780`）+ `FSA4480`（经 `AppleARMBacklight` `IOWorkLoop` 串行共享 `i2c_hub_2`、拦截 `0x11`）+ `PS5169` / QMP COM 协调 + DISPCC `AUX` + 轮询 DPTX0 AUX/DPCD/EDID + `kern.unixnu_dp_status` / `kern.unixnu_dp_ctrl`；
+    - Phase 2 `f3d9303`：`ShengQmpDpTables.h`（67 条 SM8550 QMP v6 DP SERDES/TX 寄存器 + SM8550 `v5`/`v6` swing/pre-emphasis 表，存 `__DATA_CONST,__const`）+ DISPCC `DPTX0_LINK`/`PIXEL0` widebus `pclk/2` + DP 1.4 CR/EQ Link Training（速率/通道降级 + `0xe4`/`0x1b` lane-map 自动回退）+ MSA/TU/MVID/NVID + P0 硬件彩条 TPG；
+    - Phase 3 `3c88df0`：`ShengDisplayStandby.{h,cpp}` 扩展 GIC SPI 83 派发 `INTF_0` VSync（bit 25）与 Underrun（bit 24，64 次风暴自屏蔽，并在外部 DP 活跃时保护共享 `MDP_CBCR` 不被 Stage 1D 门控）+ `ShengDp.cpp` SM8550 DPU 9.0 第二扫描管线（`CTL_1 + DMA4/5 + LM4/5 + PP4/5 + MERGE_3D_2 + INTF_0`，100% 避开内部 DSI `CTL_0/VIG0-1/DMA0-1/LM0-1/INTF1-2` 且不写 SM8650 才有的 `+0x700` UCSC）+ `ShengExternalDisplay.cpp`（`IOMobileFramebufferLegacy`，`isMainDisplay() == false`，`colorRemapMode = 0`，SMMU 槽位 `4..6` 零拷贝 + 槽位 `7` 缓冲/RGhA 转换、`dc cvac` PoC 清洗）+ `LegacyDisplayProbe.cpp` `/arm-io/dispext0` 挂载 + `build-gop-legacy-display-27.py` 483 槽 PAC vtable 校验与 late-init 链接。
+  - `UniXNU-sheng-feat-usbc-dp/drivers/QcomDwc3`（分支 `feat/dp-altmode-hooks @ 4d6bd77`）：`gPhyMuxLock`、`gDpModeActive` 保护 `followOrientation()`、持久映射修复 `IOMemoryMap` 泄漏、导出 `qcom_ps5169_set_mode` / `qcom_qmp_set_dp_mode`（4-lane DP 切 UTMI 保持 USB 2.0 存活）。
+  - `UniXNU-sheng-feat-usbc-dp/drivers/ShengUfs`（分支 `feat/dpu-8-slots @ 982cafd`）：`NativeUfs.cpp` `kDpuSlots` 由 `4` 扩至 `8`（`0..3` 内部 DSI 不动，`4..7` 外部 DP `0x18000000..0x1fffffff`，各 32 MiB 覆盖 4K60 BGRA）。
+- **运行时严格门控**：全部路径受 `boot-args` **`dp=<1|2|3>`** 控制（默认未设或 `dp=0` 零映射、零线缆通信、零副作用）。
+- **主机与 `arm64e` 编译验证（全部 PASS，Not run on hardware）**：
+  - 主机 ASan/UBSan `-Werror`：`check-sheng-dp-host.py`（147×2）、`check-display-standby-host.py`（538×2）、`check-log-formats.py`（150）、`check-battery-host.py`（16,073+25）、`check-backlight-curve-host.py`（653,246）、`QcomDwc3/tests/ucsi_host.cpp`、`ShengUfs/tests/{check_root_path_host.py,SmmuTakeover.cpp}`、`py_compile build-gop-legacy-display-27.py`；
+  - 真实 `arm64e-apple-macos27.0 -mkernel -Os -fno-c++-static-destructors -Wall -Wextra -Werror` 编译 `ShengDp.o`、`ShengDisplayStandby.o`、`ShengExternalDisplay.o`、`AppleARMBacklight.o`、`LegacyDisplayProbe.o` 全 0 告警；`llvm-objcopy` late-init 与 `legacy-display-26C5035r.json` **483/483 槽 PAC vtable 校验全过**（31 owned / 194 orig / 258 kernel）；新增 `__DATA` 合计 ~196 B（占 `+1,720 B` 余量约 11%），新增 `__TEXT` 非代码合计 ≤2.5 KiB（字符串合并后约 1.6 KiB，占 `+5,640 B` 余量约 28%）。
+- **下一步**：待外置盘 `/Volumes/12873` 接回且天气排查告一段落后，合入或直接以 `UniXNU-sheng-feat-usbc-dp` 构建测试镜像，按 `dp=1`（AUX/EDID）→ `dp=2`（Link Training + TPG 彩条，直连线 4-lane 与扩展坞 2-lane+USB 双测）→ `dp=3`（macOS 原生扩展屏 `/arm-io/dispext0`）逐级实机验证。
+
 ### 0-weather-freeze-20261217. 天气 App 触发整机冻结后自动重启进引导菜单：**未解决**，cd88cg19 的两处修复实机无效（On hardware，2026-12-17）
 
 - 详细记录、证据和对照测试矩阵：[`docs/issues/2026-12-17-weather-vfx-freeze-reset.md`](docs/issues/2026-12-17-weather-vfx-freeze-reset.md)。原始证据在 `UniXNU/out/boot-logs/weather-20261217/`（不入库）。
