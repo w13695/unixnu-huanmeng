@@ -2,6 +2,23 @@
 
 更新时间：2026-12-18
 
+### 0-cd88dp5-16k-build-and-stage-20261218. **`cd88dp5-16k`** 16K 镜像构建、全量离线二进制审计与外置盘打包完成（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像全部干净卸载）
+
+- **合并基线源码**：
+  - `UniXNU @ 716bf7aa`（原生 16K + `fsck` CS 重校验修复 + **`AppleKeyStoreState @ c4f2f65`** selector `31` OOL `IOMemoryDescriptor` `prepare()`/`complete()` 修复，彻底消除 `cd88dp4-16k` 开机黑屏 panic 与系统设置锁定屏幕空白页）；
+  - `UniXNU-sheng-feat-usbc-dp @ dce295b`（`QcomDwc3 @ 4d36e0d` + `ShengUfs @ 05f05fd`：5 项 DP/睡眠/PD 实机修复，含精确 Linux Q32.32 TU 去竖带、双 LM 满屏 1440p120/144Hz、未通电 C2DP 线门控、PD 反向充电与 DP 共存、插屏深睡唤醒恢复）；
+  - **`NativeMetal @ 7b9b83a`**（`air-to-nir-v118` 天气雨滴 FP16 FTZ 展宽 + **`NmAirFunctionDesc` 动态串池解除 255 字节函数名截断**，修复相册全屏查看实况/HDR 照片加载完毕变全黑）。
+- **全量离线二进制审计（全部 PASS，Not run on hardware）**：
+  - **16K 内核 `kernel.macho`**：预链接 SHA-256 `55fc913ba8b8...`（已只读备份 `kernel.macho.cd88dp5-16k-55fc913b`），payload 封装 SHA-256 `624ff6b325e9...`；`NativeKeyStoreEvents.late.o` 指令级反汇编实证 `writeOutput()` 顺序调用 `getLength()`（`+0x1f0`）→ `prepare(0)`（`+0x218`）→ `writeBytes(0, data, n)`（`+0x210`）→ `complete(0)`（`+0x220`）；符号与对象实证含 `_native_aks_encode_config`、`_pmap_pt_attr_16k_kern`、`_sheng_dp_is_active` / `_sheng_dp_sleep_quiesce` / `_sheng_dp_sleep_wake` / `_sheng_ext_underrun_count`、`ExternalDisplay: 31 owned, __ZTV20ShengExternalDisplay matches all 483 original diversities`、`ShengExternalDisplay.o` 引用 `native_legacy_ioav_color` / `sheng_display_standby_wait_awake` / `sheng_system_sleeping`、`GpuPowerProbe.o` `gpuRestart` 含 `0` 处 `gGpuHfiReady` 引用、`kernel.macho` 含 `page=%uK tcr=` / `ur=%u` / `sleep quiesced` / `idle sink dpcd=1` 且无 `cs-lazy=1`。
+  - **用户态 `NGPUADD2` 与 TrustCache（含重新编译的 `NativeMetal @ 7b9b83a` 与 CoreFP）**：
+    - `kernel.macho.gpuaddon`（`38,499,352 B`，**449 项**，SHA-256 `111fddbbb7ec...`）+ `kernel.macho.trustcache`（`451,844 B`，4 模块 `18,819` 唯一哈希，SHA-256 `571d1af1ca61...`）：**23/23 Mach-O 全部 `codesign --verify --strict` 通过、23/23 `Page size=16384`、23/23 CDHash 命中 TrustCache（`missing_tc=0`）、6/6 CoreFP `.so` 完整打包**（首次重编 payload 漏传 `UNIXNU_COREFP_LOCAL_DIR` 被离线审计拦截后立即补齐重编）；
+    - **`NativeAdrenoMetal`（`15,447,008 B`）**：`bundle-receipt.json` 实证 `driver_rev=7b9b83a6d483`、新 **`CDHash=35ab319fa7d5be1b626ed48e40cde48c9cf959db`**（与 TrustCache 模块 4 精确匹配）、含 `air-to-nir-v118-` / `-nof16div` / `t2clamp`、`objc_sync_imports=0`、`objc_msgsend_stubs=0`、`cxx_objc_personality_imports=0`、`air_cache_entries=332`。
+  - **ADT 与 Data 种子**：`kernel.macho.adt`（`18,620 B`，SHA-256 `253a475d802e...`）12 GiB 内存区实证通过；`scratch-data.img`（`21,508,256 B`，SHA-256 `39f9ad3f8a35...`）保持 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830` 不变。
+- **外置盘双系统更新包与磁盘清理**：
+  - `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88dp5-16k/`（`SHA256SUMS.txt` **16/16 OK**，含更新好 `GPU_SIZE=38499352` 校验的 `1-Update-MacOS-Payloads-cd88dp5-16k.bat` 与 `2..6` 辅助脚本；原有 `cd88dp3-16k` 16/16 OK 完整保留未改）；
+  - `state.json` 已恢复指向 `UniXNU-sheng`，`UniXNU-sheng-feat-usbc-dp` 9 份本地根卷策略已 `git checkout --` 恢复；OS 映像与 `UniXNU-build.sparsebundle` 均已干净卸载，`/Volumes/UniXNUBuild` `diskutil verifyVolume` 退出码 `0`。
+- **下一步**：① 用户安全推出 `/Volumes/12873`，在 Windows 11 管理员运行 `1-Update-MacOS-Payloads-cd88dp5-16k.bat` 后重启进 macOS 27.3；② 上机逐项验收：开机直达桌面（验证 `cd88dp4-16k` 黑屏回归彻底消除）、系统设置→锁定屏幕页、相册全屏查看实况/HDR 照片（加载完毕不再变黑）、DP 1440p60 去竖带 + 1440p120/144 满屏 + 未通电 C2DP 线不误触 + 反向 PD 充电共存 + 插屏深睡唤醒恢复、以及顺手拉 `sysctl -b kern.unixnu_prev_log` 查看上一轮冷/热重启 ADSP 无声原因。
+
 ### 0-photos-hdr-dag-long-name-fix-20261218. 相册全屏查看实况/HDR 照片加载完毕变全黑根因 100% 闭环修复（`NativeMetal @ 7b9b83a`；主机全绿含真实 Apple CoreImage HDR DAG -> A740 IR3，待合入 `cd88dp5-16k`，Not run on hardware）
 
 - **实机日志定位与本机逐字节复现**：
