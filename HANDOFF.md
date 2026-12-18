@@ -2,7 +2,7 @@
 
 更新时间：2026-12-19
 
-### 0-cd88dp6-weather-vfx-and-dp-unplug-fixes-20261219. **`cd88dp5-16k`** 实机验收 + 两项根因闭环修复（DP 拔线防重启 `UniXNU-sheng-feat-usbc-dp @ cb63ff8` + 天气 3D 背景云层 VFX 渲染 `NativeMetal @ 0758560` & `UniXNU-sheng-feat-usbc-dp @ 367aba2`；主机全绿、原型已在平板 Adreno 740 实证出云，最终合包镜像待插外置盘构建 `cd88dp6-16k`，Not run on hardware）
+### 0-cd88dp6-weather-vfx-and-dp-unplug-fixes-20261219. **`cd88dp6-16k`** 16K 镜像构建、全量离线二进制审计与外置盘打包完成（DP 拔线防重启 `UniXNU-sheng-feat-usbc-dp @ cb63ff8` + 天气 3D 背景云层 VFX 渲染 `NativeMetal @ 0758560` & `UniXNU-sheng-feat-usbc-dp @ 367aba2`；全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像全部干净卸载）
 
 - **`cd88dp5-16k` 实机验收结果（On hardware）**：
   - 开机直达桌面、`2560×1440@60Hz` 与 `2560×1440@144Hz` 外接扩展屏均正常满屏显示；
@@ -22,7 +22,17 @@
       - 主机验证：`CARGO_TARGET_DIR=$PWD/NativeMetal/target python3 NativeMetal/tools/run_objc_tests.py`（`-Wall -Wextra -Werror`，含新增 `test_argument_encoder_from_buffer_binding_and_layout`）：**`ALL NMV2 OBJC++ HOST RUNTIME TESTS PASSED`**。
     - **`UniXNU-sheng-feat-usbc-dp @ 367aba2`**（`package/BootWatchdogPolicy.c` + `scripts/check-vmm-hide-policy-host.py`）：将 `Weather,WeatherWidget` 加入 macOS `PE_builtin_boot_args` 的 `vmm-hide=` 白名单（总长 `184 / 255` 字节）。
       - 主机验证：`check-vmm-hide-policy-host.py`（16 名 `184/255 B` + UniXNU 内核匹配器 ASan/UBSan）、`check-fairplay-diag-export-host.py`、`check-gpu-power-host.py`（470）、`check-boot-watchdog-policy.py`、`check-sheng-dp-host.py`（208×2 + wiring）：**全部 PASS**。
-- **下一步**：① 用户接回外置盘 `/Volumes/12873` 后，挂载 `/Volumes/12873/UniXNU-build.sparsebundle`，基于 `UniXNU @ 716bf7aa` + `UniXNU-sheng-feat-usbc-dp @ 367aba2`（含 `cb63ff8` DP 拔线修复 + `367aba2` Weather `vmm-hide`）+ **`NativeMetal @ 0758560`**（需同步重编 `NativeMetal` `runtime` + `payload` / `trustcache`）构建、离线全检并打包 **`cd88dp6-16k`**；② 上机验收 DP 拔线不黑屏重启 + 天气 App 及桌面小组件完整 3D 动态云层/天气动画；③ 若用户授权向 `UniXNU/NativeMetal` 提 PR，同步向 `UniXNU/LLM-Docs` 提文档 PR。
+- **`cd88dp6-16k` 全量离线二进制审计（全部 PASS，Not run on hardware）**：
+  - **合并基线源码**：`UniXNU @ 716bf7aa`（含 `AppleKeyStoreState @ c4f2f65`）+ `UniXNU-sheng-feat-usbc-dp @ 367aba2`（含 `cb63ff8` DP 拔线修复 + `367aba2` Weather `vmm-hide` + `dce295b` + `QcomDwc3 @ 4d36e0d` + `ShengUfs @ 05f05fd`）+ **`NativeMetal @ 0758560`**。
+  - **16K 内核 `kernel.macho`**：预链接 SHA-256 `9e7894180a63...`（已只读备份 `kernel.macho.cd88dp6-16k-9e789418`），payload 封装 SHA-256 `8fe16fce85f4...`；`check-kernel-archive-flags.py` OK、段余量 **`__TEXT +2,768 B` / `__DATA +18,088 B`**；实证 `vmm-hide=...ControlCenter,wifip2pd,Weather,WeatherWidget`、`tree/kits/sheng/{ShengDp.cpp,BootWatchdogPolicy.c}` 与源码逐字节一致、`NativeKeyStoreEvents.late.o` `writeOutput()` 含 `getLength(+0x1f0)`/`prepare(+0x218)`/`writeBytes(+0x210)`/`complete(+0x220)`、`GpuPowerProbe.o` `gpuRestart` 含 `0` 处 `gGpuHfiReady` 引用、`ExternalDisplay: 31 owned, __ZTV20ShengExternalDisplay matches all 483 original diversities`、含 `_pmap_pt_attr_16k_kern` / `page=%uK tcr=` / `ur=%u` / `sleep quiesced` / `idle sink dpcd=1` 且无 `cs-lazy=1`。
+  - **用户态 `NGPUADD2` 与 TrustCache**：
+    - `kernel.macho.gpuaddon`（**`38,502,880 B`**，449 项，SHA-256 `5cfbd4fe677f...`）+ `kernel.macho.trustcache`（`451,844 B`，4 模块 `18,819` 唯一哈希，SHA-256 `cf1660664798...`）：**23/23 Mach-O 全部 `codesign --verify --strict` 通过、23/23 `Page size=16384`、23/23 CDHash 命中 TrustCache（`missing_tc=0`）、6/6 CoreFP `.so` 完整打包**；
+    - **`NativeAdrenoMetal`（`15,464,560 B`）**：`bundle-receipt.json` 实证 `driver_rev=075856095fb2`、新 **`CDHash=9402f1635d552ecac23ed07bf788b942357232c3`**（命中 TrustCache Module 4）、含 `NMV2IndirectArgumentBufferLayout` / `newArgumentEncoderWithBufferBinding:` / `newIndirectArgumentEncoderWithLayout:` / `newArgumentEncoderWithLayout:` / `isIndirectArgumentBuffer` / `setDepthStencilState:atIndex:` / `air-to-nir-v118-` / `-nof16div` / `t2clamp`、`objc_sync=0`、`msgsend_stubs=0`、`personality=0`、`air_cache_entries=332`。
+  - **ADT 与 Data 种子**：`kernel.macho.adt`（`18,620 B`，SHA-256 `00cf5c5ad92c...`）12 GiB 内存区（`0x240000000`/`0x8c0000000`/`0xd0000000`）实证通过；`scratch-data.img`（`21,508,256 B`，SHA-256 `39f9ad3f8a35...`）保持 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830` 不变。
+- **外置盘双系统更新包与磁盘清理**：
+  - `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88dp6-16k/`（`SHA256SUMS.txt` **16/16 OK**，含更新好 `GPU_SIZE=38502880` 校验的 `1-Update-MacOS-Payloads-cd88dp6-16k.bat` 与 `2..6` 辅助脚本；原有 `cd88dp5-16k` 16/16 OK 完整保留未改）；
+  - `state.json` 已恢复指向 `UniXNU-sheng`，`UniXNU-sheng-feat-usbc-dp` 9 份本地根卷策略已 `git checkout --` 恢复；OS 映像与 `UniXNU-build.sparsebundle` 均已干净卸载，`/Volumes/UniXNUBuild` `diskutil verifyVolume` 退出码 `0`。
+- **下一步**：① 用户安全推出 `/Volumes/12873`，在 Windows 11 管理员运行 `1-Update-MacOS-Payloads-cd88dp6-16k.bat` 后重启进 macOS 27.3；② 上机验收 **DP 拔线不再黑屏重启** + **天气 App 及桌面天气小组件完整 3D 动态云层/粒子背景**；③ 若用户后续授权向 `UniXNU/NativeMetal` 提 PR，同步向 `UniXNU/LLM-Docs` 提文档 PR。
 
 ### 0-cd88dp5-16k-build-and-stage-20261218. **`cd88dp5-16k`** 16K 镜像构建、全量离线二进制审计与外置盘打包完成（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像全部干净卸载）
 
