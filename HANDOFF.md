@@ -2,6 +2,25 @@
 
 更新时间：2026-12-18
 
+### 0-usbc-dp-phase3-bgra-and-weather-combined-20261218. USB-C DP `cd88dp2-16k` 三阶段上机实测闭环、`WindowServer` `'b3a8'` 崩因修复（`438eafc`）与合并天气修复的 **`cd88dp3-16k`** 打包验签完成（主机与离线全绿，Not run on hardware）
+
+- **`cd88dp2-16k`（16 KiB）三阶段实机结果（HP V24 显示器，On hardware）**：
+  - **Phase 1（`dp=1`）PASS**：272/272 AUX 传输 0 错误，正确读出 HP `V24` EDID 与 4 组时序（`1920×1080@60/100/120/144Hz`）。
+  - **Phase 2（`kern.unixnu_dp_ctrl=4` TPG）PASS**：HP V24 实时点亮硬件彩条（`trained 162000/4ln map=e4 mode=1920x1080@60 tpg=1 rdy=1(401)`），拔线干净回退、内屏 DSI 120 Hz 无影响。
+  - **Phase 3（`dp=3`）硬件链路 PASS、`WindowServer` 崩因 100% 实锤**：
+    - 硬件 DP + DPU 9.0 第二管线零 panic 跑通：自动重训 HBR `162000 -> 270000 / 4ln` 适配 `1920×1080@144Hz`，触发 **4,067 次硬件 INTF_0 VBlank IRQ**（`vblanks=4067`、`rate=270000 lanes=4`、`ext val=0/1(r1) flip=0/0`），拔线干净恢复到登录页。
+    - 现场日志与反汇编闭环根因：`ShengExternalDisplay.cpp` 调用 `native_legacy_ioav_color(..., colorimetry=16)`（`NativeRGB`）；macOS 27.3 `QuartzCore` 对外屏（`isMainDisplay() == false`）在 `IOMFBDisplay::update_digital_modes()` 将 `Colorimetry=16` 映为 `RGBCalibrated_8bit`（enum `13`），继而在 `update_framebuffer_locked()` 置位 `supportsExtendedColors = 1`，导致 `framebuffer_pixel_format()` 申请 2-plane 10-bit **`'b3a8'`**（`MTLPixelFormatRGB10A8_2P_XR10 = 550`）；`NativeAdrenoMetalV2` 未映射 `550` 返回 `nil`，触发 `SkyLight` `WSCompositeDestinationCreateWithMetalTexture + 1036` 断言 `SIGABRT`。
+- **修复与主机验证（`UniXNU-sheng-feat-usbc-dp @ 438eafc`，已反汇编核实 `IOAVVideoColorElement::withCapabilities`/`initWithData`/`score` 接受 `colorimetry=1`）**：
+  - `package/ShengExternalDisplay.cpp`：将 `native_legacy_ioav_color` 第 6 参数由 `16` 改为 **`1`**（标准 8-bit sRGB，使外屏留在 `RGB_8bit` → 线性 32-bit **`'BGRA'`** `mtlFmt=80`，与 `NativeAdrenoMetalV2` 及 SM8550 DPU DMA4 零拷贝格式一致）；同时与 `NativeLegacyDisplay` 对齐 4 处边界行为（接受 `native_legacy_background_only_state` 空表面 swap 且不误黑屏、按 `bpp` 4/8 校验 `RGhA`/`BGRA` 边界、`SwapInfo` 满环推进读指针、首帧 `Presentation_delta` 归零）。
+  - `scripts/check-sheng-dp-host.py`：新增 `Colorimetry=1` 与禁 `Colorimetry=16` 回归门禁。
+  - **主机 ASan/UBSan `-Werror` 全绿**：`check-sheng-dp-host.py`（147×2 + wiring）、`check-display-standby-host.py`（538×2）、`check-log-formats.py`（154）、`check-gpu-power-host.py`（470）、`check-battery-host.py`（16,073+25）、`check-backlight-curve-host.py`（653,246）、`QcomDwc3/tests/ucsi_host.cpp`、`py_compile build-gop-legacy-display-27.py`。
+- **合并打包 **`cd88dp3-16k`**（同时包含 DP 外屏 BGRA 修复 + 天气 `NativeMetal @ 01c7cea` `air-to-nir-v118` 雨滴修复，全量离线审计 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像干净卸载）**：
+  - **基线源码**：`UniXNU @ 27810fc4`（原生 16K + `fsck` CS 重校验修复）+ `UniXNU-sheng-feat-usbc-dp @ 438eafc`（已含 `UniXNU-sheng @ 84eaf66` 全部提交与 `72d2118` `RBBM_SW_RESET_CMD` 恢复、`ShengUfs @ 05f05fd`、`QcomDwc3 @ 4d6bd77`）+ **`NativeMetal @ 01c7cea`**（`air-to-nir-v118` 天气雨滴 FP16 FTZ 展宽 + `5c460ad` + `b1ac346` + `d179ab2`）。
+  - **16K 内核 `kernel.macho`**：预链接 SHA-256 `a446492af5c1...`（已只读备份 `kernel.macho.cd88dp3-16k-a446492a`），payload 封装 SHA-256 `76923da0923b...`；`check-kernel-archive-flags.py` OK、段余量 **`__TEXT +2,984 B` / `__DATA +18,088 B`**、`ExternalDisplay: 31 owned, __ZTV20ShengExternalDisplay matches all 483 original diversities`；反汇编实证 `ShengExternalDisplay.o` 以 `mov w5, #0x1` 调用 `_native_legacy_ioav_color`、`_cs_text_fixup_hash` 与 `_cs_text_fixup_signed_copy` 均调用 `_ml_timebase_user_scaled`、`GpuPowerProbe.o` `gpuRestart` 含 `0` 处 `gGpuHfiReady` 引用、含 `_pmap_pt_attr_16k_kern` 与 `page=%uK tcr=` 且无 `cs-lazy=1`。
+  - **用户态 `NGPUADD2` 与 TrustCache**（与 `cd88cg26-16k` 逐字节一致）：`kernel.macho.gpuaddon`（`38,499,216 B`，449 项，SHA-256 `22f412ef...`）+ `kernel.macho.trustcache`（`451,844 B`，`2e5f8648...`）：**23/23 Mach-O 全部 `codesign --verify --strict` 通过、23/23 `Page size=16384`、23/23 CDHash 命中 trustcache Module 4（`missing_tc=0`，含 `NativeAdrenoMetal` `CDHash=f73998f1b4df9cdf0dad787acac71506da161d27`，实证含 `air-to-nir-v118-` / `-nof16div` / `t2clamp`、`objc_sync_imports=0`、`air_cache_entries=332`）、6/6 CoreFP `.so`**；`kernel.macho.adt`（`5569acb9...`）实证 `0x240000000` / `0x8c0000000` / `0xd0000000+0x14000`；复用 Data UUID `9862D68A-DD4D-4E4D-B046-8CDF1A344830`（`scratch-data.img` `39f9ad3f...`）。
+  - **外置盘双系统更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88dp3-16k/`（`SHA256SUMS.txt` **16/16 OK**，含 `1-Update-MacOS-Payloads-cd88dp3-16k.bat` 与 `2..6` 辅助脚本；原有 `cd88dp2-16k` 16/16 OK 与 `cd88cg26-16k` 15/15 OK 完整保留未改）；`state.json` 已恢复指向 `UniXNU-sheng`，`UniXNU-sheng-feat-usbc-dp` 工作树已清理至零未跟踪/零修改。
+- **下一步**：① 用户安全推出 `/Volumes/12873` 在 Windows 11 运行 `1-Update-MacOS-Payloads-cd88dp3-16k.bat`（若 `unixnu.toml` 已带 `dp=3` 无需重跑 `4-Set-DP-Mode-3-ExtDisplay.bat`），重启进 macOS 27.3 同机实测 **DP 外接扩展屏出图（`dp=3`）+ 天气雨滴渲染（`air-to-nir-v118`）**；② DP Phase 3 实机通过后，推进 USB Host 外设枚举修复（`usb-host0` 供电属性、SM8550 DWC3 Host `GFLADJ`/`GUCTL` quirks、PS5169 方向复位，解决实机 EP0 `GET_DESCRIPTOR` `0xe00002ed` 失败）。
+
 ### 0-weather-fp16-ftz-raindrop-fix-20261218. 天气卡片雨滴方格伪影根因闭环修复（`NativeMetal @ 01c7cea`，`air-to-nir-v118`）与 `cd88cg26-16k` 打包验签完成（主机与离线全绿，Not run on hardware）
 
 - **16K 下天气初步复测（`cd88cg25-16k`，`gpu-acd=0 gpu-ifpc=0`，On hardware）**：
