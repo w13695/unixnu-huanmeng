@@ -2,6 +2,27 @@
 
 更新时间：2026-12-18
 
+### 0-weather-fp16-ftz-raindrop-fix-20261218. 天气卡片雨滴方格伪影根因闭环修复（`NativeMetal @ 01c7cea`，`air-to-nir-v118`）与 `cd88cg26-16k` 打包验签完成（主机与离线全绿，Not run on hardware）
+
+- **16K 下天气初步复测（`cd88cg25-16k`，`gpu-acd=0 gpu-ifpc=0`，On hardware）**：
+  - 正常未修改前景 `Weather.app` 连续完成 **3 次冷启动**（第 1 次连续前台停留 >4 分钟，GPU 累计提交 `+21,137` 次，完整渲染 `1572×960` VFX / 城市卡片 / `544×896` MRT / `NUNIAstronomyVistaView`，`tier2=1`），**0 次整机冻结、0 次自动重启、0 次进程崩溃、`[bo memory] refused=0`**（对比此前 `cd88cg18`/`cd88cg19` 5–12 秒 10/10 必冻）。因 5 冷 + 5 热 + 10 分钟驻留及 `gpu-acd=1 gpu-ifpc=1` 复测尚未跑完，`docs/issues/2026-12-17-weather-vfx-freeze-reset.md` 维持 **未解决**。
+  - 实机观察到天气卡片毛玻璃上的雨滴出现“一格格硬边小方块（上暗下亮梯度）”。第 3 次冷启开启最大兼容开关（`NATIVE_METAL_DISABLE_ASTC=1` / `FORCE_SYSMEM=1` / `DISABLE_UBWC=1` / `DISABLE_SHARED_RT_UBWC=1` / `DISABLE_PASS_CACHE=1` / `DISABLE_BINDLESS_SKIP=1`）后方块仍在，一次性排除 ASTC、UBWC、GMEM、PassCache 与 BindlessSkip。
+- **字节/指令级根因闭环与查重**：
+  - 从平板实时着色器缓存抽取程序化雨滴片元着色器 `a72f727f...nmir3` 并反汇编（912 条 IR3 指令），对照 `WeatherUI` `ForegroundEffectShaders.metallib` 内 `droplets_fragment` → `RainDropsNotMoving(half2, float, half, float)` 的原始 Apple AIR 与 Mesa Turnip `tu_device.cc:1006-1012`：
+  - `RainDropsNotMoving` 在雨滴生命周期前 10%（`age < 0.1h`）将缩放因子设为 `scale = 0.0001h`（`0x068e`，正常 FP16），随后在 `half`（FP16）中计算 `outer = (R + 0.08h) * scale ≈ 1.4e-5`、`inner = (R + 0.04h) * scale ≈ 1.0e-5`、`denom = inner - outer ≈ -4e-6`，再算反相 `smoothstep` `clamp((d - outer) / (inner - outer), 0.0h, 1.0h)`；
+  - Apple Silicon GPU（AGX）硬件保留 FP16 次正规数（`denom = -4e-6` → `rcp = -inf` → `clamp(-inf, 0, 1) = 0.0h`，雨滴不可见），而 **Adreno A6xx/A7xx（`< A8xx`）硬件 FP16 ALU 强制 Flush-To-Zero（`shaderDenormFlushToZeroFloat16 = true`、`shaderDenormPreserveFloat16 = false`）**，导致 `1.4e-5` 与 `1.0e-5` 全部冲刷为 `+0.0h`，`denom` 丢失负号变为 `+0.0h`，`rcp(+0.0h) = +inf`，最终 `mul.f (sat)hr8.x, (+d), (+inf)` 在整格每个像素（`d > 0`）饱和为 `1.0h`，将 10% 生命周期的 `20×` / `24×` 网格单元直接渲染成带线性 `(dx, dy)` 折射/光照梯度的实心硬边方块。
+  - **查重（查过，没有）**：fetch 并核查 `UniXNU/NativeMetal`（`upstream/main @ 677cdbb`）、`UniXNU/LLM-Docs`（`upstream/main @ 90f1a31`）、`UniXNU` 组织 PR（含 `NativeMetal#64` FP16 导数展宽），均尚无 FP16 FTZ 除法/倒数展宽修复。
+- **修复与主机验证（`NativeMetal @ 01c7cea`）**：
+  - 在 `NativeMetal/cpp/air-to-nir/src/ir3_pipeline.cpp` 新增 `widen_fp16_div_for_ftz()`，于 `compiler->gen < 8`（A6xx/A7xx FP16 FTZ）且 `ir3_finalize_nir` 之前，将运行时 16-bit `frcp`/`fdiv` 及其有界纯浮点算术上游链（`fadd`/`fsub`/`fmul`/`ffma`/`fsqrt`/`fdot`/`bcsel`/`f2f16` 等，含 `load_const` 精确转 FP32）与直接 `fmul`/`ffma`/`fsat` 下游消费者展宽到 FP32，同时保持已被 `nir_opt_algebraic` 折叠为乘法的常量除数（如 `x / 2.0h`）留在原生 FP16；新增诊断开关 `NM_AIR_NO_WIDEN_F16_DIV=1`（追加 `-nof16div` 缓存标签）并将 `air_to_nir_cabi.cpp` 缓存版本升至 **`air-to-nir-v118`** 自动失效旧 `.nmir3` 缓存。
+  - **主机验证（全部 PASS）**：
+    - `ForegroundEffectShaders.metallib` 实测 A/B（ASan/UBSan）：`droplets_fragment` 消除全部 `rcp hr` 与 `0x0000068e`，`outer`/`inner`/`denom`/`rcp`/`sqrt` 全走 FP32，**`max_f=7` / `constlen=40` / `pvt=0` 零寄存器增长、零溢出**（`7296 -> 7552 B`），`frost_fragment` 反缩 `13440 -> 13312 B`；
+    - 实 Mesa `test_air_v6_unit`（含新增 `test_v118_fp16_ftz_div_widening`）在 `-Wall -Wextra -Werror -fsanitize=address,undefined` 下 **48/48 PASS (`failures=0`)**；零 Mesa stub 编译与独立子进程 `-nof16div` 标签校验通过。
+- **`cd88cg26-16k` 打包与离线审计（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像干净卸载）**：
+  - 严格复用已上机验证的 `cd88cg25-16k` 16K 内核（`kernel.macho` SHA-256 `83675777ded5...` 与 `cd88cg25-16k` 逐字节一致），仅重编 `NativeMetal @ 01c7cea` `runtime` 与 `payload`；
+  - `NGPUADD2` `kernel.macho.gpuaddon`（`38,499,216 B`，449 项，SHA-256 `22f412ef...`）与 `kernel.macho.trustcache`（`451,844 B`，`2e5f8648...`）：**23/23 Mach-O 全部 `codesign --verify --strict` 通过、100% `Page size=16384`、23/23 CDHash 命中 trustcache（`missing_tc=0`，含 `NativeAdrenoMetal` `CDHash=f73998f1b4df9cdf0dad787acac71506da161d27`，实证含 `air-to-nir-v118-` / `-nof16div` / `t2clamp`、`objc_sync_imports=0`、`air_cache_entries=332`）、CoreFP 6/6 `.so`**；
+  - 外置盘双系统更新包：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg26-16k/`（`SHA256SUMS.txt` **15/15 OK**；无需重刷 `boot_a` 的 `UEFI-sheng.img @ 8bc44772`；原 `cd88cg25-16k` 15/15 OK 完整保留未改）。
+- **下一步**：① 用户在 Windows 11 运行 `1-Update-MacOS-Payloads-cd88cg26-16k.bat` 后重启进 macOS 27.3，复测天气雨滴渲染（可同步用 `NM_AIR_NO_WIDEN_F16_DIV=1` 做同机单变量 A/B）；② 完成天气 5 冷 + 5 热 + 10 分钟驻留及 `gpu-acd=1 gpu-ifpc=1` 验收；③ 验收通过后征得用户同意再向 `UniXNU/NativeMetal` 与 `UniXNU/LLM-Docs` 提 PR。
+
 ### 0-16k-dyld-revalidation-fix-20261218. 16 KiB 启动 `fsck posix_spawn: 85` 根因闭环修复与 `cd88cg25-16k` + `UEFI-sheng 8bc44772` 实机直达桌面验收通过（On hardware PASS，天气冻结仍待专项实机复测）
 
 - **实机验证通过（`cd88cg25-16k` + `boot_a` 已刷入日常版 `UEFI-sheng.img @ 8bc44772`，On hardware PASS）**：
