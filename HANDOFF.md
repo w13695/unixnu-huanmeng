@@ -2,6 +2,26 @@
 
 更新时间：2026-12-18
 
+### 0-photos-hdr-dag-long-name-fix-20261218. 相册全屏查看实况/HDR 照片加载完毕变全黑根因 100% 闭环修复（`NativeMetal @ 7b9b83a`；主机全绿含真实 Apple CoreImage HDR DAG -> A740 IR3，待合入 `cd88dp5-16k`，Not run on hardware）
+
+- **实机日志定位与本机逐字节复现**：
+  - 平板 `cd88dp3-16k`（`NativeMetal @ 01c7cea`）上 3 次独立启动 `Photos`（`PID 771`/`1013`/`1046`）均在全分辨率 HEIC + `HDRGainMap` 加载完毕（`NUHDRApplyGainMapFilter`、`HDRGainMapVersion = 65536`）的瞬间报出唯一一条图形错误，随后照片画布整块变黑（左上角 `LIVE` 徽标与光标仍清晰）：
+    - `[com.apple.coreimage:compile] Metal function creation/specialization failed: (null)`
+    - 紧随其后的 `DAGS { ... }` 融合内核名长达 **365 字节**（`ci_affine_clampRect_..._headroomToneMap_..._hdr_volume_clip`），且 `org.unixnu.nativemetal` 无任何 `MTLCompiler stitch (req 14) failed` 错误。
+  - **100% 根因实锤**：`MTLCompiler` 请求 14 已成功产出含完整 365 字节 `NAME` 标签的拼接 `MTLB`，`NativeMetal/cpp/air-to-nir/src/mtlb_parser.cpp` 也完整解析到了 `std::string fn.name`；但 `air_to_nir_cabi.h:442` 的 `NmAirFunctionDesc` 使用定长 `char name[256]`，`air_to_nir_cabi.cpp:685` 的 `std::snprintf(arr[i].name, 256, ...)` 将函数名静默截断为 **255 字节**。`NMV2Library` 用截断后的 255 字节名建索引后，CoreImage 以完整 365 字节名调用无 `NSError**` 的 `-[NMV2Library newFunctionWithName:]` 返回 `nil`，导致 CoreImage 打印 `(null)` 错误并把全分辨率输出表面留成全黑。
+  - 本机 macOS 27.2.1 用真实 `CoreImage` + `CIToneMapHeadroom` 实测模拟 `>255` 字节返回 `nil`：复现出**逐字节一致**的 `Metal function creation/specialization failed: (null)` 日志，且渲染像素由 `(255,255,255,255)` 直接变为 `(0,0,0,0)` 全黑。
+  - **查重（查过，没有）**：`git -C NativeMetal fetch --all --prune` 核查 `UniXNU/NativeMetal` `upstream/main @ 91d38c1`（含 PR #78 `c4bb57a`/`0f69533` 仍为 `char name[256]`）、`gh search prs --owner UniXNU`（`"CoreImage"`/`"stitch"`/`"Photos"`）及 `UniXNU/LLM-Docs` `upstream/main @ 90f1a31`，均无此修复。
+- **修复与主机验证（`NativeMetal @ 7b9b83a`，零 AI 署名、未 push，Not run on hardware）**：
+  - `cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h` 与 `cpp/air-to-nir/src/air_to_nir_cabi.cpp`：将 `NmAirFunctionDesc.name[256]` 改为 `const char *name`，在 `nm_air_metallib_list_functions()` 中按溢出安全校验一次性分配「结构体数组 + 尾部 UTF-8 串池」连续内存，`nm_air_metallib_free_functions()` 维持单次 `free()` 零泄漏，彻底消除 255 字节上限且不改动 `NM_AIR_CABI_VERSION`（不失效现有 `.nmir3` 缓存）。
+  - `objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm` 与 `cpp/air-to-nir/tools/nm_air_precompile.cpp`：对 `funcs[i].name` 增加空指针/空串守卫，并将 `nm_v2_wrap_air_bitcode_as_mtlb()` 的函数名上限放宽至 `MTLB` `uint16_t` 标签上限（`65535` 字节）。
+  - **新增回归测试与全套主机验证（全部 PASS，Not run on hardware）**：
+    - `C11` 头文件检查（`air_to_nir_cabi.h` / `air_cache_cabi.h`）：**PASS**；
+    - 零 Mesa `air_to_nir_cabi.cpp` + `nm_air_precompile.cpp`（`-Wall -Wextra -Werror`）：**PASS**；
+    - ASan/UBSan `test_air_v6_unit`（含新增 `v119` 365B/1024B 长函数名 `nm_air_metallib_list_functions` + `nm_air_cache_compute_key` 验证）：**PASS (`failures=0`)**；
+    - `run_objc_tests.py --mesa-src UniXNU/.cache/mesa-work --mesa-build UniXNU/build/mesa-compiler-host`（含新增 `test_stitched_long_function_name_and_coreimage_hdr_dag`：真实 `MTLCompiler` 请求 14 拼接 365 字节核 + **真实 Apple `CoreImage` `CIContext` 直接挂载 `NativeAdrenoMetalDevice` 拼接 324 字节 `CIToneMapHeadroom` HDR DAG 并编译至 A740 IR3 调度成功**）：**ALL NMV2 OBJC++ HOST RUNTIME TESTS PASSED**；
+    - `run_objc_tests.py`（无 AIR 编译器 `-DNM_V2_NO_AIR_COMPILER=1`）：**ALL NMV2 OBJC++ HOST RUNTIME TESTS PASSED**。
+- **下一步**：① 用户重新接回外置盘 `/Volumes/12873` 后，将本修复（`NativeMetal @ 7b9b83a`）与 `cd88dp4-16k` 黑屏修复（`UniXNU @ 716bf7aa` / `AppleKeyStoreState @ c4f2f65`）+ `UniXNU-sheng-feat-usbc-dp @ dce295b` 一并构建、离线审计并打包 **`cd88dp5-16k`**（本次需同步重编 `NativeMetal` `runtime` + `payload` / `trustcache`）；② 上机验收通过后，若用户授权向 `UniXNU/NativeMetal` 提 PR，务必同步向 `UniXNU/LLM-Docs` 提文档 PR。
+
 ### 0-cd88dp4-boot-blackscreen-and-adsp-diag-20261218. `cd88dp4-16k` 开机黑屏根因 100% 闭环修复（`AppleKeyStoreState c4f2f65`、`UniXNU 716bf7aa`；主机全绿，待插盘构建 `cd88dp5-16k`，Not run on hardware）与 `cd88dp3-16k` 无声诊断
 
 - **`cd88dp4-16k` 开机苹果标后黑屏（背光亮、无按键响应、不回 UEFI 菜单）100% 根因闭环**：
