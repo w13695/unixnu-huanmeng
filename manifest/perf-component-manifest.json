@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-18T05:20:56+00:00",
+  "generated_at": "2026-12-18T06:27:46+00:00",
   "untracked_policy": {
     "ignored_patterns": [
       "**/__pycache__/**",
@@ -14,8 +14,8 @@
   "workspace": {
     "path": ".",
     "branch": "main",
-    "commit": "a727ab0d8a3889d909ee9af6075e69cf850f0e08",
-    "inputs_sha256": "85814ed399b715e59e8c16d783584e229cb1b82fecb0c43b7ace7d8930db4e13",
+    "commit": "f8ae274c6ce3a50290bd72356d85d0c4f1d07e0e",
+    "inputs_sha256": "a1a5b3a7aa7a26d4f63a858e34e5cf6a084720a25eac6ea4ea78d9313a0595d5",
     "tracked_worktree_dirty": false,
     "untracked_files": []
   },
@@ -118,7 +118,7 @@
       "description": "NativeMetal GPU backend",
       "repository_root": "NativeMetal",
       "branch": "local/integration-20261202-2077",
-      "commit": "5c460adc71f0039ff5c1893207ff99fc8f599d9b",
+      "commit": "01c7ceaff3d0d22cca6ccac7bb85870c595e319b",
       "tracked_worktree_dirty": false,
       "untracked_files": [
         "tools/nm-a740-vsc-smoke/out/nm-a740-vsc-smoke"
