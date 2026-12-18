@@ -1,23 +1,23 @@
 {
-  "schema_version": 2,
-  "generated_at": "2026-12-18T01:07:25+00:00",
+  "schema_version": 3,
+  "generated_at": "2026-12-18T02:09:04+00:00",
+  "untracked_policy": {
+    "ignored_patterns": [
+      "**/__pycache__/**",
+      "*.pyc",
+      "*.pyo",
+      ".DS_Store"
+    ],
+    "workspace_inputs_hashed": true,
+    "component_untracked_checked": true
+  },
   "workspace": {
     "path": ".",
     "branch": "main",
-    "commit": "a1a7eddba4e4b0e12d28449cc0a66266abc1e6b7",
-    "tracked_worktree_dirty": true,
-    "untracked_or_ignored_status": [
-      "M HANDOFF.md",
-      " M scripts/nm-perf/cp2077_bench.sh",
-      " M scripts/nm-perf/cp2077_compare.py",
-      " M scripts/nm-perf/cp2077_matrix.sh",
-      " M scripts/tests/test_cp2077_bench_runner.py",
-      " M scripts/tests/test_cp2077_perf_tools.py",
-      "?? manifest/perf-component-manifest.json",
-      "?? scripts/nm-weather-probe/",
-      "?? scripts/perf-suite/generate_component_manifest.py",
-      "?? scripts/tests/test_component_manifest.py"
-    ]
+    "commit": "45cda834b19aa89ba6aa8b5336901c906e12707a",
+    "inputs_sha256": "5da0e14cb66ed230270ef8cc09906ec4e4270cd32ddaee4a6c5b1f82803760f7",
+    "tracked_worktree_dirty": false,
+    "untracked_files": []
   },
   "target_device": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB DRAM)",
   "target_os": "macOS 27.3 (profile macos-27.3-26C5035r)",
@@ -28,24 +28,8 @@
       "repository_root": "UniXNU",
       "branch": "main",
       "commit": "87b2f37f56cfc90180720b190779356b7b597926",
-      "tracked_worktree_dirty": false
-    },
-    {
-      "path": "UniXNU-sheng",
-      "description": "Sheng board and platform layer",
-      "repository_root": "UniXNU-sheng",
-      "branch": "main",
-      "commit": "e7143ce02a8a03ca38d4e611a6e49beb3bd8cb8a",
-      "tracked_worktree_dirty": true,
-      "tracked_diff_sha256": "03477d1bf797322622792fc6768d43c740ddecc4562b0e884e8a42a897a8201f"
-    },
-    {
-      "path": "UniXNU-sm8550-common",
-      "description": "SM8550 shared definitions",
-      "repository_root": "UniXNU-sm8550-common",
-      "branch": "main",
-      "commit": "2dc650ca76ae38715cd0712e60a44b14fe251745",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
     },
     {
       "path": "UniXNU/drivers/Adreno740",
@@ -53,7 +37,8 @@
       "repository_root": "UniXNU/drivers/Adreno740",
       "branch": "local/owned-map-on-18384cb",
       "commit": "f98fc68f67ba49ccbe8d47200a35bdcb287aace9",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
     },
     {
       "path": "UniXNU/drivers/AdrenoMetal",
@@ -61,7 +46,72 @@
       "repository_root": "UniXNU/drivers/AdrenoMetal",
       "branch": "local/hdr-argument-encoder-on-85832c3",
       "commit": "aa461d29ba9a619cd7c58fca9f54c0e89569c6b8",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU/drivers/DarwinBoot",
+      "description": "DarwinBoot UEFI loader",
+      "repository_root": "UniXNU/drivers/DarwinBoot",
+      "branch": "local/r16-floor-on-59fcf5d",
+      "commit": "6c6709e4ec56a171f59ac8728e2ecb00806c0cc4",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU-sheng",
+      "description": "Sheng board and platform layer",
+      "repository_root": "UniXNU-sheng",
+      "branch": "main",
+      "commit": "84eaf6633dad34b2bd323a31e48c16e6aa3e56e8",
+      "tracked_worktree_dirty": true,
+      "untracked_files": [],
+      "tracked_diff_sha256": "03477d1bf797322622792fc6768d43c740ddecc4562b0e884e8a42a897a8201f"
+    },
+    {
+      "path": "UniXNU-sheng/drivers/ShengUfs",
+      "description": "Sheng UFS / SMMU storage driver",
+      "repository_root": "UniXNU-sheng/drivers/ShengUfs",
+      "branch": "main",
+      "commit": "1157f0892ef61a538e29155eedaca31ffe73c3f9",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU-sheng/drivers/QcaBluetooth",
+      "description": "Qualcomm Bluetooth driver and tools",
+      "repository_root": "UniXNU-sheng/drivers/QcaBluetooth",
+      "branch": "main",
+      "commit": "0c6cc4565b9d4a4167ea6586c16be071441b4beb",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU-sheng/drivers/QcomDwc3",
+      "description": "Qualcomm DWC3 USB controller driver",
+      "repository_root": "UniXNU-sheng/drivers/QcomDwc3",
+      "branch": "(detached)",
+      "commit": "d4e96f322ed9cbf32845d08db6da24e09bb77ca8",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU-sheng/drivers/Ath12kWifi",
+      "description": "Qualcomm Ath12k Wi-Fi driver",
+      "repository_root": "UniXNU-sheng/drivers/Ath12kWifi",
+      "branch": "main",
+      "commit": "70c9b342e2d2e0aa66dbbe8aacb5bbca9919ad98",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
+    },
+    {
+      "path": "UniXNU-sm8550-common",
+      "description": "SM8550 shared definitions",
+      "repository_root": "UniXNU-sm8550-common",
+      "branch": "main",
+      "commit": "2dc650ca76ae38715cd0712e60a44b14fe251745",
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
     },
     {
       "path": "NativeMetal",
@@ -69,7 +119,11 @@
       "repository_root": "NativeMetal",
       "branch": "local/integration-20261202-2077",
       "commit": "5c460adc71f0039ff5c1893207ff99fc8f599d9b",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": [
+        "tools/nm-a740-vsc-smoke/out/nm-a740-vsc-smoke"
+      ],
+      "untracked_sha256": "9be2d37924c0952e748742d1971c33364f6c64b110e43a82383b088d38a7d881"
     },
     {
       "path": "uefi-sheng",
@@ -77,7 +131,8 @@
       "repository_root": "uefi-sheng",
       "branch": "sheng",
       "commit": "ec496e3ff2d4edf7df3fb06800397f44d776820c",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
     },
     {
       "path": "LLM-Docs",
@@ -85,7 +140,8 @@
       "repository_root": "LLM-Docs",
       "branch": "main",
       "commit": "cc80d23f6779279b3870669be21cc44d2d6ac165",
-      "tracked_worktree_dirty": false
+      "tracked_worktree_dirty": false,
+      "untracked_files": []
     }
   ]
 }
