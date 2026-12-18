@@ -2,9 +2,17 @@
 
 更新时间：2026-12-18
 
-### 0-16k-dyld-revalidation-fix-20261218. 16 KiB 启动 `fsck posix_spawn: 85` 根因闭环修复与 `cd88cg25-16k` 构建打包完成（主机与离线二进制审计全过，Not run on hardware）
+### 0-16k-dyld-revalidation-fix-20261218. 16 KiB 启动 `fsck posix_spawn: 85` 根因闭环修复与 `cd88cg25-16k` + `UEFI-sheng 8bc44772` 实机直达桌面验收通过（On hardware PASS，天气冻结仍待专项实机复测）
 
-- **上机诊断实证（`cd88cg24-16k` + `UEFI-sheng-test.img @ 8bc44772`，On hardware）**：
+- **实机验证通过（`cd88cg25-16k` + `boot_a` 已刷入日常版 `UEFI-sheng.img @ 8bc44772`，On hardware PASS）**：
+  - 经用户授权刷入 `UEFI-sheng.img`（`8bc44772`，`1,085,440 B`，SHA-256 `acc9e894...`）至 `boot_a`（`current-slot: a`，刷写前后 `slot-retry-count:a = 7`），双系统菜单一次启动 **`cd88cg25-16k`** 顺利过掉 `fsck` 直达登录页并进入 macOS 27.3 桌面；
+  - **16 KiB 原生页表与内存**：`hw.pagesize = vm.pagesize = 16384`，`hw.memsize = hw.memsize_usable = 11,259,756,544 B`（`687,241 × 16 KiB = 10.486 GiB`），`kern.boot_payload_memory` 释放 `7,261` 页（`dropped 0`），`vm_compression_limit=163840`；
+  - **无陷入计时与 CS 重校验闭环**：`timebase-user=1` + `timebase-hz=24000000` 全程生效且 **`machdep.timebase_traps: 0`**，无任何代码签名重校验失败；
+  - **GPU / NativeMetal（16K CPU + 4K SMMU 混合模式）**：`/Library/GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal` 实测 `Page size=16384`、`CDHash=9c18cccb2a014255f12b19959c4dd334e7bbdc29`；`NativeAdrenoGpuPublished` 活跃（`AGXDeviceUserClient=37`、`IOSurfaceClient=281`、`[adreno methods]` `7040` 次提交、`[bo memory] spans=135518 refused=0 live_mib=334 peak_mib=544`）；
+  - **全栈外设与核心服务**：`NativeUfs`、`NativeLegacyDisplay`（DPU `layers=3`）、`Ath12kWifi`（`st=17 nw_st=4 scans=10 bss=13 err=0`）、`IOBluetoothHCIUserClient=1`、`AppleMultitouchDevice`（`fresh=1 frames=214`）、`ShengKeyboardCover=1`、Focus Pen、指纹 `fpc1020`（`stage=4 powered=1 qsee=7 err=0`）、音频/麦克风（`st=9 slaves=4`）、电池充电（`refuse=0`）、CPUFreq（`mode=4`）、FairPlay/AKS/`unixnu-corefp-helper`、`WindowServer`/`Dock`/`Finder`/`locationd` 全部就绪；
+  - **状态边界**：当前 `unixnu.toml` 仍带诊断参数 `-v vc-text=1 exec-log=1 cs_debug=1 gpu-acd=0 gpu-ifpc=0 uefi-watchdog=0`（验收完毕后可用 `4-Restore-PreDiag-Args.bat` 恢复日常参数）；天气 App 整机冻结问题（`docs/issues/2026-12-17-weather-vfx-freeze-reset.md`）尚未在本镜像上实测，保持 **未解决**。
+
+- **前期上机诊断实证（`cd88cg24-16k` + `UEFI-sheng-test.img @ 8bc44772`，On hardware）**：
   - 经用户授权单次 `fastboot boot UEFI-sheng-test.img`（未动 `boot_a`，`slot-retry-count:a = 7`）配 `-v vc-text=1 exec-log=1 cs_debug=1` 抓屏，`launchd[1]` 已在 16K 页表下完成 `dyld shared region` 映射并进入 `Darwin Bootstrapper`，但在启动第一个任务 `/sbin/fsck`（PID 2）时打印决定性错误：
     - `CODE SIGNING: cs_validate_page: mobj 0x0 off 0x120000 size 0x4000: actual [0x2a8deb57 0x97c438f3 0xb5d4b39b 0xf51cf299 0xfdf3f857] != expected [0x6c3fefd7 0xdce38fec 0xd4d6a59d 0x8e2928b4 0x875ae807]`
     - `dyld[2]: invalid initial page at offset 1179648 validated:1 tainted:1 csflags:0x24014011` → `fsck - posix_spawn(): 85: Bad executable (or shared library)`。
@@ -20,7 +28,7 @@
   - **用户态 `NGPUADD2` 与 TrustCache**：`kernel.macho.gpuaddon`（`38,482,200 B`，449 项，SHA-256 `14185f10...`）内 **23/23 Mach-O 全部 `codesign --verify --strict` 通过、100% `Page size=16384`、23/23 CDHash 命中 `kernel.macho.trustcache`（`missing_tc=0`，含 `NativeAdrenoMetal` `9c18cccb2a014255f12b19959c4dd334e7bbdc29`）、CoreFP 6/6 `.so`**。
   - **RAM 启动镜像（备档，各 `210,919,424 B`，参数 `952 B <= 1000 B`）**：`boot-v4-payload.bigwin-cd88cg25-16k-diag-12g.img`（`aefcc08f...`）与 `boot-v4-payload.bigwin-cd88cg25-16k-acd-12g.img`（`d9334671...`）。
   - **外置盘双系统更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg25-16k/`（`SHA256SUMS.txt` **15/15 OK**；含 `1-Update-MacOS-Payloads-cd88cg25-16k.bat` 及既有 `2`–`5` 辅助脚本；`cd88cg24-16k` 15/15 OK 完整保留未改）。
-- **下一步（待用户操作与授权）**：① 在 Windows 11 插外置盘运行 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg25-16k/1-Update-MacOS-Payloads-cd88cg25-16k.bat`（按需保留或用 `4-Restore-PreDiag-Args.bat` 还原 verbose 诊断参数，保持 `vm_compression_limit=163840`）；② 进 fastboot 后经用户当次同意，单次 `fastboot boot UEFI-sheng-test.img`（或 `UEFI-sheng.img @ 8bc44772`）进 16K 桌面并 SSH 核验 `sysctl hw.pagesize`、`BootLog` `[mem] page=16K`、`NativeMetal` 与后续天气控制组复测。
+- **下一步（待用户决定与授权）**：① 在当前 16K + `gpu-acd=0 gpu-ifpc=0`（含 `72d2118` 恢复 `RBBM_SW_RESET_CMD` 与 `NativeMetal 5c460ad`/`b1ac346`）环境下按既有控制矩阵进行天气 App 专项复测（实机操作前须获当次同意）；② 可选在 Windows 11 跑 `4-Restore-PreDiag-Args.bat` 去掉 `-v vc-text=1 exec-log=1 cs_debug=1`（并视情况决定是否将 `cshash-timebase-fixup-revalidation.patch` 整理为上游 `UniXNU/UniXNU` PR）。
 
 ### 0-audit-remediation-20261218. 审计核实、分层修复与干净 16K 镜像 `cd88cg24-16k` 重编完成（主机与离线二进制审计全过，Not run on hardware）
 
