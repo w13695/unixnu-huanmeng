@@ -1,6 +1,28 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-18
+更新时间：2026-12-19
+
+### 0-cd88dp6-weather-vfx-and-dp-unplug-fixes-20261219. **`cd88dp5-16k`** 实机验收 + 两项根因闭环修复（DP 拔线防重启 `UniXNU-sheng-feat-usbc-dp @ cb63ff8` + 天气 3D 背景云层 VFX 渲染 `NativeMetal @ 0758560` & `UniXNU-sheng-feat-usbc-dp @ 367aba2`；主机全绿、原型已在平板 Adreno 740 实证出云，最终合包镜像待插外置盘构建 `cd88dp6-16k`，Not run on hardware）
+
+- **`cd88dp5-16k` 实机验收结果（On hardware）**：
+  - 开机直达桌面、`2560×1440@60Hz` 与 `2560×1440@144Hz` 外接扩展屏均正常满屏显示；
+  - 实测暴露两项遗留缺陷：① **拔掉 DP 线瞬间黑屏并硬重启回 UEFI 引导菜单**；② **天气 App 仍仅有平涂天空渐变，3D 动态云层/粒子背景完全缺失**。
+- **修复 1：DP 拔线瞬间黑屏/硬重启（`UniXNU-sheng-feat-usbc-dp @ cb63ff8`，主机全绿，Not run on hardware）**：
+  - **根因**：`ShengDp.cpp` 在拔线 / HPD 跌落（`dpStopHardwareLocked()`）及 `dpApplyClockStateLocked()` 切离时钟时，未在复位 QMP DP PHY PLL 前先关停 DISP_CC `DP_LINK_CLK` / `DP_PIXEL_CLK` 并静默停住 `INTF_0` 扫描，导致外设时钟依赖的 PHY PLL 被拉停瞬间互连总线挂死重启。
+  - **修复与验证**：在 `UniXNU-sheng-feat-usbc-dp @ cb63ff8` 补齐拔线/HPD 跌落先静默 `dpDpuStopLocked()` + 关停 link/pixel 时钟后再复位 PHY PLL 的顺序，并通过 `check-sheng-dp-host.py`（`cc` 208 + `c++` 208 + wiring）、`check-display-standby-host.py`（538×2）、`check-log-formats.py`（157）及 `-Wall -Wextra -Werror` arm64e 语法检查（全部 PASS，Not run on hardware）。
+- **修复 2：天气 App 3D 动态背景云层/粒子完全缺失（`NativeMetal @ 0758560` + `UniXNU-sheng-feat-usbc-dp @ 367aba2`；原型已在平板 Adreno 740 实证出云，最终合包镜像 Not run on hardware）**：
+  - **实机隔离复现与排除**：搭建离线可复现探针加载真实 `VFX.framework` + `WeatherUI` `WeatherV136_Default_Background.vfx` + `Altostratus_SingleL_000..005_{POS,NEG}.ktx`：同场景 Apple M5 输出立体白云（`horizStdDev=35.13~36.91`），平板 Adreno 740 输出全平蓝天渐变（`horizStdDev=1.71`）；逐项实机实测排除 `MTLTextureType1DArray`、ASTC 4×4/6×6、全部 10 项运行时安全开关及 6 组编译器优化开关，并经片元替换二分实证 `particle_quad_vert` 覆盖 94.4% 画面、而真实 `particle_quad_frag` 对 100% 像素执行了 `discard_fragment()`。
+  - **两层连锁根因 100% 实锤（平板 Adreno 740 与 Apple M5 双平台互证）**：
+    1. **`kern.hv_vmm_present == 1` 令 `VFX.framework` 跳过参数缓冲编码**：反汇编 `VFX.framework` 初始化函数实证其读取 `sysctlbyname("kern.hv_vmm_present")`，当值为 `1` 时直接跳过 `[MTLDevice newArgumentEncoderWithBufferBinding:]`（`FB[0]`/`FB[2]` 云纹理句柄全为 `0`，采样返回全透明触发 `discard_fragment()`）；在**本机 Apple M5 原生 macOS 上将 `kern.hv_vmm_present` 强制置为 `1` 时，连 Apple M5 自身都退化出逐像素一致的平涂蓝天（`meanRGB=(51.9, 119.0, 185.5)`、`horizStdDev=1.71`）**！
+    2. **`NativeAdrenoMetalV2` 缺失 Metal 3 间参缓冲布局/编码器 SPI**：在平板上仅将 `kern.hv_vmm_present` 改为 `0` 后，`VFX` 立刻调用 `[device newArgumentEncoderWithBufferBinding:]`，因 `NMV2MetalDevice` 将 `newIndirectArgumentBufferLayoutWithStructType:` 桩返回 `nil` 且完全未实现 `newIndirectArgumentEncoderWithLayout:`、`newArgumentEncoderWithLayout:`、`newArgumentEncoderWithBufferBinding:` 与 `NMV2StructType.isIndirectArgumentBuffer`，立即抛出 `NSInvalidArgumentException`（`unrecognized selector`）。
+  - **平板 Adreno 740 实机原型实证（On hardware）**：同时注入 `kern.hv_vmm_present=0` 与间参编码器原型后，平板 Adreno 740 立即渲染出完整多层立体白云与卷云条纹（`encCreated=98`、`meanRGB=(118.2, 151.5, 198.3)`、**`horizStdDev` 由 `1.71` 跃升至 `32.91`**，画质与 Apple M5 `35.13` 一致），且全发射器压测（云/雨/雪/雷电/太阳/星空/丝带粒子同时开启 10 帧：`encCreated=243`、`constCalled=520`）零崩溃零挂死。
+  - **查重（查过，没有）**：`git -C NativeMetal fetch --all --prune` 核查 `UniXNU/NativeMetal` `upstream/main @ 91d38c1`、`UniXNU/LLM-Docs` `upstream/main @ 90f1a31` 及 `gh search prs --owner UniXNU "Weather OR VFX OR particle"`，均无此修复。
+  - **正式提交与主机验证（零 AI 署名、未 push，Not run on hardware）**：
+    - **`NativeMetal @ 0758560`**（`objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm` + `tests/nmv2_objc_runtime_test.mm`）：实现 `NMV2IndirectArgumentBufferLayout`（含 `setStructType:withDevice:`、`bufferLayoutMatchesFrontEndLayout`、`constantOffsetAtIndex:`、`bufferLayoutForResourceAtIndex:` 及全部缓冲/资源读取 SPI）、`NMV2StructType` 的 `isIndirectArgumentBuffer`/`setIsIndirectArgumentBuffer:`、任意 `MTLStructType`（支持 `NMV2StructType` 与 Apple `MTLStructTypeInternal`、嵌套结构体/数组/嵌套间参指针/尾置 `packed_float3`）到 `NMV2ArgBufTable` 的展平构建器、`NMV2MetalDevice` 的 `newArgumentEncoderWithBufferBinding:` / `newIndirectArgumentBufferLayoutWithStructType:` / `newIndirectArgumentEncoderWithLayout:` / `newArgumentEncoderWithLayout:` 以及 `NMV2ArgumentEncoder` 的 `setDepthStencilState(s)`。
+      - 主机验证：`CARGO_TARGET_DIR=$PWD/NativeMetal/target python3 NativeMetal/tools/run_objc_tests.py`（`-Wall -Wextra -Werror`，含新增 `test_argument_encoder_from_buffer_binding_and_layout`）：**`ALL NMV2 OBJC++ HOST RUNTIME TESTS PASSED`**。
+    - **`UniXNU-sheng-feat-usbc-dp @ 367aba2`**（`package/BootWatchdogPolicy.c` + `scripts/check-vmm-hide-policy-host.py`）：将 `Weather,WeatherWidget` 加入 macOS `PE_builtin_boot_args` 的 `vmm-hide=` 白名单（总长 `184 / 255` 字节）。
+      - 主机验证：`check-vmm-hide-policy-host.py`（16 名 `184/255 B` + UniXNU 内核匹配器 ASan/UBSan）、`check-fairplay-diag-export-host.py`、`check-gpu-power-host.py`（470）、`check-boot-watchdog-policy.py`、`check-sheng-dp-host.py`（208×2 + wiring）：**全部 PASS**。
+- **下一步**：① 用户接回外置盘 `/Volumes/12873` 后，挂载 `/Volumes/12873/UniXNU-build.sparsebundle`，基于 `UniXNU @ 716bf7aa` + `UniXNU-sheng-feat-usbc-dp @ 367aba2`（含 `cb63ff8` DP 拔线修复 + `367aba2` Weather `vmm-hide`）+ **`NativeMetal @ 0758560`**（需同步重编 `NativeMetal` `runtime` + `payload` / `trustcache`）构建、离线全检并打包 **`cd88dp6-16k`**；② 上机验收 DP 拔线不黑屏重启 + 天气 App 及桌面小组件完整 3D 动态云层/天气动画；③ 若用户授权向 `UniXNU/NativeMetal` 提 PR，同步向 `UniXNU/LLM-Docs` 提文档 PR。
 
 ### 0-cd88dp5-16k-build-and-stage-20261218. **`cd88dp5-16k`** 16K 镜像构建、全量离线二进制审计与外置盘打包完成（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像全部干净卸载）
 
