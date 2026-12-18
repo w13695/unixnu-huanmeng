@@ -143,6 +143,14 @@ C3、C4 用一个循环次数有上限的片元着色器，让单个 draw 持续
 
 C3、C4 各档都不冻结，且 4000 ms 一档的日志里能看到挂起与恢复记录；随后天气冷启动、热启动共 5 次，并停留 10 分钟，0 冻结、0 重启、0 条 `[adreno recovery]`。达到之前，HANDOFF 一律写"未解决"。
 
-## 查重
+## 查重与 2026-12-18 后续进展校准
 
-查过本地 `NativeMetal`、`UniXNU`、`UniXNU-sheng`、`Adreno740` 的提交历史和已取回的上游引用，没有针对本问题的修复（`noteStall()` 的 `drainBus()` 来自上游 `8ad15b6`，此后没有人改过）。改代码之前还要 `git fetch` 并用 `gh search prs` 再查一次。
+查过本地 `NativeMetal`、`UniXNU`、`UniXNU-sheng`、`Adreno740` 的提交历史和已取回的上游引用，没有针对本问题的现成上游修复（`noteStall()` 的 `drainBus()` 来自上游 `8ad15b6`，此后没有人改过）。
+
+- **独立探针复现与根因候选（`NativeMetal @ b1ac346`，待实机验收）**：
+  - 在 `cd88cg21` 上运行独立微探针 `scripts/nm-weather-probe`（已于 `2b816e4` 加固 4 道故障安全闸与 `0600` 日志权限并入库）：合法 API 用例 `t1`/`t2`/`t4`/`t7`/`t8` 及 SP `ldg` 缺页 `t5`/`t6` 均正常存活，唯独 **`t3_tier2_oob_slot`**（越界 Tier-2 bindless 纹理槽位 `0x1000000`）在第 1 个 draw 即 100% 复现 `<500 ms` 整机冻结 + 黑屏重启。
+  - 定位 `NMV2Texture::gpuHandle` 误返回 48-bit `_res.gpu_va` 而非 `[self gpuResourceID]._impl`（真机 Apple Silicon 对照确认两者应相等）；`NativeMetal @ b1ac346` 修复该返回值并新增 `air-to-nir` v39 64-bit 绑定槽位钳位（主机 ASan/UBSan 与本地 macOS 27 47/47 套件全过，**Not run on hardware**）。
+- **`NativeMetal @ 5c460ad` 证据边界**：`5c460ad` 增加了 AIR `v117` 原子 `ACCESS_COHERENT|ACCESS_VOLATILE`、`<16×16` 禁 LRZ 与 `_runCommitTimeUboCopies` ArgBuf 同步，属低风险防御性加固，未经天气实机 A/B 证明因果，不标为已证明修复。
+- **`UniXNU-sheng @ c5090d0` 回归已回退（`72d2118` / `84eaf66`）**：`c5090d0` 误将无清零路径的 `gGpuHfiReady` 纳入 `liveGmuBlocksSwReset`（等价于被否决的 K4a），会永久锁死 `gpu-ifpc=0 gpu-acd=0` 软复位路径；已于 `72d2118` 回退并补齐 `check-gpu-power-host.py` 回归断言。注意旧 16K 构建 `cd88cg23-16k` 曾混入该门控，测 16K 恢复路径前须重编 `cd88cg24-16k`；4K `cd88cg22` 使用 `2a1751e` 内核，不受影响。
+- **`Adreno740` 6 个上游 recovery 提交核验**：外部审计提及的 `9578923`、`2a91aa1`、`172f53f`、`a8fa18f`、`031f35c`、`54b41b8` 经 `git patch-id --stable` 与 `merge-base --is-ancestor` 逐一核实，已 6/6 等价合入当前 `Adreno740 HEAD (f98fc68)`（对应祖先提交 `a7219e6`、`87371ec`、`4aeb7b9`、`4afa955`、`88241fa`、`7e8d248`），无需重复 cherry-pick。
+- **当前状态仍为未解决**：须待用户授权上机跑完天气控制组 / C1 / C2、以及满足验收标准（默认天气 5 次冷启 + 5 次热启 + 10 分钟前台 0 冻结、0 重启、0 `[adreno recovery]`）后方可关闭；当前暂不执行 C4。

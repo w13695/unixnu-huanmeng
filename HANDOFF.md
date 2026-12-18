@@ -2,6 +2,22 @@
 
 更新时间：2026-12-18
 
+### 0-audit-remediation-20261218. 审计核实与分层修复落地（主机验证通过，Not run on hardware，待接回 `/Volumes/12873` 重编 `cd88cg24-16k`）
+
+- **P0 — 回退 `UniXNU-sheng c5090d0` 的 `gGpuHfiReady` 永久阻断回归（已修复）**：
+  - 核实 `package/GpuPowerProbe.cpp` 在 `gpuOn()` 首次上电后将 `gGpuHfiReady` 永久置 `1` 且全仓无清零路径，导致 `c5090d0` 把它纳入 `liveGmuBlocksSwReset` 后，即使 `gpu-ifpc=0 gpu-acd=0` 也会永久走 `SHENG_GPU_RESTART_FAIL_CLOSED_GMU`、彻底阻断原先 12-02 实证成功的 `RBBM_SW_RESET_CMD` 软复位恢复路径（且 `cd88cg23-16k` 构建时该未提交改动已在磁盘上，**因此 `cd88cg23-16k` 镜像含有该回归**；旧 4K `cd88cg22` 使用 `2a1751e` 内核，不受影响）。
+  - 修复：`UniXNU-sheng @ 72d2118` 从 `liveGmuBlocksSwReset` 移除 `gGpuHfiReady`（仅保留 IFPC/ACD live state 阻断），在 `scripts/check-gpu-power-host.py` 新增回归门禁防止再次引入；追加 `porting.toml` 记录 `84eaf66`。主机实测 `check-gpu-power-host.py`（470 项 `gpu_ifpc_host` + 新门禁）、`check-log-formats.py`（139 项）与 `porting-record.py --base backup/pre-16k-4k-baseline`（18 项，exit `0`）全绿。
+- **`Adreno740` 6 个上游 recovery 提交核验（误报，无需 cherry-pick）**：
+  - 针对审计所称缺失的 `9578923`、`2a91aa1`、`172f53f`、`a8fa18f`、`031f35c`、`54b41b8`，逐一执行 `git patch-id --stable` 与 `git merge-base --is-ancestor` 核实：**6/6 已全部 rebase 合入当前 `Adreno740 HEAD (f98fc68)` 祖先链且 patch-id 逐位一致**（分别对应 `a7219e6`、`87371ec`、`4aeb7b9`、`4afa955`、`88241fa`、`7e8d248`），无需重复 cherry-pick。
+- **P1 — `manifest/perf-component-manifest.json` 升级 Schema v3**：
+  - 升级 [`scripts/perf-suite/generate_component_manifest.py`](scripts/perf-suite/generate_component_manifest.py) 至 Schema v3：新增根仓库非 manifest 受控输入哈希 `workspace.inputs_sha256`（彻底解决提交 manifest 自指悖论同时拦截任何已提交/未提交工作区变更）、`workspace.tracked_diff_sha256`、过滤 `__pycache__/*.pyc/.DS_Store` 后的 `untracked_files` + 内容摘要校验、可选 `--strict-root-commit`，并纳入 5 个嵌套子模块（`DarwinBoot`、`ShengUfs`、`QcaBluetooth`、`QcomDwc3`、`Ath12kWifi`）与各组件 `untracked_files`（记录而不 `clean`/`reset` 既有未跟踪生成物与 9 个本机策略文件）。
+- **P2 — `scripts/nm-weather-probe/` 安全闸加固并入库（根仓 `2b816e4`）**：
+  - 默认拒绝全部故障注入用例；触发 fault 必须同时满足 4 道硬闸：① 单一显式 fault `--case`（禁止省略 `--case` 批量触发）；② `--allow-fault` + 精确二次确认 `--confirm-fault I_ACCEPT_FREEZE_OR_REBOOT`；③ `kern.bootargs` 明确同时含 `gpu-ifpc=0` 和 `gpu-acd=0`；④ 目标 Metal 设备含 `Adreno`（或显式 `--allow-non-adreno-fault`）；同时拒绝未知 `--case`、将日志文件权限收紧至 `0600`（`O_CLOEXEC` + `fchmod`）、`build.sh` 支持 `UNIXNU_CODESIGN_PAGESIZE`（默认 `16384`），补齐 `README.md` 与 `scripts/tests/test_nm_weather_probe.py`（7/7 PASS，含 `arm64e Page size=16384` 签名验证）。
+- **P3 — `NativeMetal` 证据边界校准与单测复验**：
+  - 区分 **`b1ac346`**（对应实机探针 `t3_tier2_oob_slot` 100% 复现的 `NMV2Texture::gpuHandle` 返回 48-bit VA 误用修复 + `air-to-nir` v39 64-bit 槽位钳位，待实机复测）与 **`5c460ad`**（AIR `v117` 原子 `COHERENT|VOLATILE`、`<16×16` 禁 LRZ、ArgBuf CPU 同步等防御性加固，未经天气实机 A/B 证明因果，不标为已证明修复）；天气整机冻结问题保持 **未解决**。
+  - 在可写临时目录复测全量 `scripts/tests/` 全部通过（0 error / 0 fail；此前审计中的 19 项 error 系受限环境 `/tmp` 不可写所致）。
+- **待续步骤**：外置构建盘 `/Volumes/12873` 当前未接入本机；接回后立即基于 `UniXNU-sheng @ 84eaf66` + `NativeMetal @ 5c460ad` + `UniXNU @ 87b2f37f` 重编干净的 16K 镜像 **`cd88cg24-16k`**（不含 `gGpuHfiReady` 回归）并完成离线二进制审计。
+
 ### 0-perf-ab-harness-20261218. 真实设备 A/B 执行骨架已落地（主机验证通过，Not run on hardware）
 
 - **组件 manifest**：新增 [`manifest/perf-component-manifest.json`](manifest/perf-component-manifest.json) 与 [`scripts/perf-suite/generate_component_manifest.py`](scripts/perf-suite/generate_component_manifest.py)。清单固定根工作区以及 `UniXNU`、`UniXNU-sheng`、`UniXNU-sm8550-common`、`Adreno740`、`AdrenoMetal`、`NativeMetal`、`uefi-sheng`、`LLM-Docs` 的 40 位 commit。矩阵正式运行前执行 `--check`，组件漂移即停止。根仓库 commit 不作为漂移条件，因为清单本身随根仓库提交更新。
@@ -22,10 +38,9 @@
 
 ## 当前状态与最近里程碑
 
-### 0-weather-code-audit-20261218. 天气冻结路径代码复审与低风险修复（离线主机验证通过，仍未上机）
+### 0-weather-code-audit-20261218. 天气冻结路径代码复审与防御性加固（离线主机验证通过，仍未上机；`c5090d0` 已于 `72d2118` 回退）
 
-- **定位到的风险**：天气 VFX 的极小深度 mip（例如 16×16 继续缩到 15×6、8×8 及更小）仍会进入 A740 LRZ 配置和 `LRZ_CLEAR`；AIR 原子 global/local load/store 复用了普通内存访问，可能走可重排的 TP 路径；提交时 Tier-2 ArgBuf 指针源被标记为 GPU dirty 时，旧逻辑跳过 `_isArgumentBuffer` 的 CPU 可读同步；内核 `gpuRestart()` 只按 IFPC/ACD 开关判断活体 GMU，HFI 已启动而两个开关为零时仍可能触发 GX 软件复位。
-- **已修复**：NativeMetal PM4 对小于 16×16 的 sysmem/GMEM LRZ 完全禁用并保留普通深度路径；AIR 原子和 `device_coherent` 读写加 `ACCESS_COHERENT | ACCESS_VOLATILE`，移除可重排路径并将缓存版本升到 `air-to-nir-v117`；提交前同步普通 ArgBuf、transient BO 及动态偏移源；UniXNU-sheng 将 `gGpuHfiReady` 纳入活体 GMU 复位保护。heartbeat 在 Metal 服务发布后默认关闭裸 GX MMIO 的既有门控保持不变。
+- **说明与证据校准（2026-12-18 复核）**：本节对应的 `NativeMetal @ 5c460ad`（`<16×16` 禁 LRZ、AIR `v117` 原子 `ACCESS_COHERENT | ACCESS_VOLATILE`、`_runCommitTimeUboCopies` ArgBuf/transient 同步）属于防御性加固，尚未在同一天气场景与真机上做 A/B，不能作为已证明的天气冻结修复；而 `UniXNU-sheng @ c5090d0` 引入的 `gGpuHfiReady` 门控因无清零路径会永久锁死 `gpu-ifpc=0 gpu-acd=0` 软复位路径，已于 `72d2118` 回退（详见上方 `0-audit-remediation-20261218`）。此外，`NativeMetal @ b1ac346` 针对实机独立探针 `t3_tier2_oob_slot` 100% 复现的 `NMV2Texture::gpuHandle` 返回 GPU VA 缺陷完成了根因修复与 `v39` 编译器槽位钳位，同样待真机实测验收。
 - **验证**：AIR v6 `failures=0`；PM4 A740 单测 ASan/UBSan 全绿；`cargo test -p metal-plan` 51/51；TILED_6_3 mipmap FFI 测试通过；`check-gpu-power-host.py` 470 项通过。`run_cpp_tests.py` 的 cffdump 交叉核对因当前主机缺少外部 `/home/rinnrei/Project/23-Temp/sheng-gpu-golden-capture/tools/cffdump` 未执行；ObjC runtime 已编译并通过此前置测试，仍在既有无 IOSurface 环境断言处停止。
 - **状态**：本轮没有执行 `fastboot` 或其他硬件操作。天气整机冻结是否消失必须由用户授权后用新镜像实机复测，当前仍不能宣称硬件根因闭环。
 
@@ -45,7 +60,8 @@
     - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg23-16k-diag-12g.img`（SHA-256 `a5c2cdba...`）
     - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg23-16k-acd-12g.img`（SHA-256 `69f348b0...`）
   - **外置盘更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg23-16k/`（`SHA256SUMS.txt` **13/13 OK**，含 `README-16K-DUALBOOT.txt` 与更新后的 `.bat` 脚本；原 `macos-27-stage-cd88cg22/` 复验 12/12 OK 未改动）。
-- **下一步（待用户授权上机）**：先用 RAM 启动镜像 `boot-v4-payload.bigwin-cd88cg23-16k-diag-12g.img`（零刷写，已自带 32 MiB 16K `uefi-sheng`）实机首测 `page=16K` / `NativeMetal` / Data 挂载与全外设；若后续要经双系统菜单启动 16K，须先从 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 重编并更新双系统 `boot_a` `UEFI-sheng.img` 并将 `unixnu.toml` 中 `vm_compression_limit` 改为 `163840`。
+- **⚠ `cd88cg23-16k` 回归警示（2026-12-18 复核）**：构建 `cd88cg23-16k` 时工作树存在未提交的 `gGpuHfiReady` 门控（后提交为 `c5090d0` 并已于 `72d2118` 回退），导致 `cd88cg23-16k` 镜像内的 `gpuRestart()` 永久走 fail-closed。验证 16K 下 GPU 软复位恢复前，须接回 `/Volumes/12873` 基于 `UniXNU-sheng @ 84eaf66` 重编 **`cd88cg24-16k`**；旧 4K `cd88cg22` 使用 `2a1751e` 内核，未受该回归影响。
+- **下一步（待用户授权上机）**：先接回 `/Volumes/12873` 重编干净的 `cd88cg24-16k`（或先用不含该回归的 4K `cd88cg22` 验证天气）；经用户当次同意后用 RAM 启动镜像实机首测 `page=16K` / `NativeMetal` / Data 挂载与全外设；若后续要经双系统菜单启动 16K，须先从 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 重编并更新双系统 `boot_a` `UEFI-sheng.img` 并将 `unixnu.toml` 中 `vm_compression_limit` 改为 `163840`。
 
 ### 0-usbc-dp-external-display-20261217. 原生 USB-C DisplayPort 外接扩展屏 3 阶段全量实现并完成主机与 `arm64e` PAC vtable 验测（Not run on hardware，全部隔离 worktree 本地提交未推送，2026-12-17）
 
