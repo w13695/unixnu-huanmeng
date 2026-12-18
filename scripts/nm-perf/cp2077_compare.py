@@ -2,7 +2,7 @@
 """Compare groups of cp2077_bench.sh runs and apply strict metadata & acceptance gates.
 
 Usage: cp2077_compare.py --group NAME=DIR[,DIR...] [--group NAME=DIR[,DIR...]]
-                         [--series NAME=DIR[,DIR...]] [--allow-driver-change] [--json]
+                         [--series NAME=DIR[,DIR...]] [--allow-driver-change] [--require-evidence] [--json]
 
 The first group is the baseline. Strict guard checks run first and refuse comparison (exit code 3 in CLI):
   refused (env_profile)   groups mix or mismatch env_profile (unplugged-ambient vs cooler-or-ac)
@@ -35,6 +35,9 @@ from pathlib import Path
 _spec = importlib.util.spec_from_file_location('parse_cp2077_frames', Path(__file__).with_name('parse_cp2077_frames.py'))
 frames = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(frames)
+_nm_spec = importlib.util.spec_from_file_location('parse_nm_120hz', Path(__file__).with_name('parse_nm_120hz.py'))
+nm120 = importlib.util.module_from_spec(_nm_spec)
+_nm_spec.loader.exec_module(nm120)
 
 METRICS = ('avg_fps', 'low1_fps', 'tail_fps', 'p50_ms', 'p95_ms', 'p99_ms', 'over33_pct', 'over50_pct')
 MIN_RUNS = 3
@@ -65,13 +68,14 @@ def read_start_temps(run_dir):
 def read_run_meta(run_dir):
     """Extract env_profile, preset, driver_cdhash, and pri48r_threads from run_meta.json and/or telemetry.txt."""
     run_dir = Path(run_dir)
-    meta = {'env_profile': None, 'preset': None, 'driver_cdhash': None, 'pri48r_threads': None}
+    meta = {'env_profile': None, 'preset': None, 'driver_cdhash': None, 'pri48r_threads': None,
+            'power_source': None, 'power_log': None}
     meta_json = run_dir / 'run_meta.json'
     if meta_json.is_file():
         try:
             doc = json.loads(meta_json.read_text(errors='replace'))
             if isinstance(doc, dict):
-                for key in ('env_profile', 'preset', 'driver_cdhash', 'pri48r_threads'):
+                for key in ('env_profile', 'preset', 'driver_cdhash', 'pri48r_threads', 'power_source', 'power_log'):
                     if doc.get(key) not in (None, ''):
                         meta[key] = doc[key]
         except (OSError, ValueError):
@@ -98,18 +102,53 @@ def read_run_meta(run_dir):
     return meta
 
 
+def evidence_missing(run_dir):
+    """Return required display, WindowServer, and power evidence absent from one run."""
+    run_dir = Path(run_dir)
+    missing = []
+    for name in ('p1disp01.bin', 't0_disp_diag.txt', 't1_disp_diag.txt', 't0_ps.txt', 't1_ps.txt', 'ps_ws_threads.txt'):
+        if not (run_dir / name).is_file() or not (run_dir / name).stat().st_size:
+            missing.append(name)
+    meta = read_run_meta(run_dir)
+    if meta.get('power_source') not in ('input-meter', 'external-meter'):
+        missing.append('power_source=input-meter|external-meter')
+    if not (run_dir / 'power.log').is_file() or not (run_dir / 'power.log').stat().st_size:
+        missing.append('power.log')
+    return missing
+
+
 def spread_of(values):
     return {'median': round(statistics.median(values), 2), 'min': min(values), 'max': max(values),
             'spread': round(max(values) - min(values), 2)}
 
 
 def run_result(run):
-    """The frame figures of a run, or None when it left no usable frames.csv and summary.json."""
+    """The frame figures of a benchmark or continuous display-capture run."""
     try:
         result = frames.summarise(run)
     except (OSError, ValueError, KeyError):
-        return None
-    return result if result['p50_ms'] else None
+        result = None
+    if result and result['p50_ms']:
+        return result
+    run = Path(run)
+    if (run / 'p1disp01.bin').is_file() and (run / 'meta.json').is_file():
+        try:
+            display = nm120.summarize_run_dir(run)['p1disp01']
+            if display.get('present') and display.get('window_records', 0) >= 2:
+                return {
+                    'avg_fps': float(display.get('confirmed_fps', 0.0)),
+                    'low1_fps': float(display.get('fps_1pct_low', 0.0)),
+                    'tail_fps': float(display.get('active_confirmed_fps', display.get('confirmed_fps', 0.0))),
+                    'p50_ms': float(display.get('interval_p50_ms', 0.0)),
+                    'p95_ms': float(display.get('interval_p95_ms', 0.0)),
+                    'p99_ms': float(display.get('interval_p99_ms', 0.0)),
+                    'over33_pct': float(display.get('over_33p3ms_pct', 0.0)),
+                    'over50_pct': 0.0,
+                    'render': 'continuous-display',
+                }
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return result if result and result.get('p50_ms') else None
 
 
 def _distinct_meta(metas, key):
@@ -121,6 +160,7 @@ def _distinct_meta(metas, key):
 
 def group_stats(run_dirs):
     results, temps, metas, skipped = [], [], [], []
+    evidence = {}
     for run in run_dirs:
         result = run_result(run)
         if not result:
@@ -129,6 +169,7 @@ def group_stats(run_dirs):
         results.append(result)
         temps.append(read_start_temps(run))
         metas.append(read_run_meta(run))
+        evidence[str(run)] = evidence_missing(run)
     stats = {
         'runs': len(results),
         'skipped': skipped,
@@ -136,6 +177,7 @@ def group_stats(run_dirs):
         'env_profile': _distinct_meta(metas, 'env_profile'),
         'preset': _distinct_meta(metas, 'preset'),
         'driver_cdhash': _distinct_meta(metas, 'driver_cdhash'),
+        'evidence': evidence,
     }
     for metric in METRICS:
         stats[metric] = spread_of([r[metric] for r in results]) if results else None
@@ -170,12 +212,20 @@ def check_guards(base, cand, allow_driver_change=False):
     return None
 
 
-def verdict(base, cand, allow_driver_change=False):
+def verdict(base, cand, allow_driver_change=False, require_evidence=False):
     guard = check_guards(base, cand, allow_driver_change=allow_driver_change)
     if guard is not None:
         return guard
     if min(base['runs'], cand['runs']) < MIN_RUNS:
         return {'result': 'insufficient', 'reasons': [f"{base['runs']} and {cand['runs']} usable runs, {MIN_RUNS} needed in each"]}
+    if require_evidence:
+        missing = []
+        for label, stats in (('baseline', base), ('candidate', cand)):
+            for run, files in stats.get('evidence', {}).items():
+                if files:
+                    missing.append(f"{label} {Path(run).name}: {', '.join(files)}")
+        if missing:
+            return {'result': 'inconclusive (evidence)', 'reasons': missing}
     if len(base['render']) != 1 or base['render'] != cand['render']:
         return {'result': 'inconclusive (render size)', 'reasons': [f"{base['render']} against {cand['render']}"]}
     a, b = base['start_gpu_c'], cand['start_gpu_c']
@@ -202,7 +252,7 @@ def verdict(base, cand, allow_driver_change=False):
     return {'result': 'pass' if passed else 'fail', 'reasons': reasons}
 
 
-def report(groups, allow_driver_change=False):
+def report(groups, allow_driver_change=False, require_evidence=False):
     lines = ['| metric | ' + ' | '.join(name for name, _ in groups) + ' |', '| --- |' + ' ---: |' * len(groups)]
 
     def cell(value):
@@ -220,7 +270,7 @@ def report(groups, allow_driver_change=False):
     lines.append('')
     base_name, base = groups[0]
     for name, stats in groups[1:]:
-        outcome = verdict(base, stats, allow_driver_change=allow_driver_change)
+        outcome = verdict(base, stats, allow_driver_change=allow_driver_change, require_evidence=require_evidence)
         lines.append(f"- **{name} against {base_name}: {outcome['result']}** — " + '; '.join(outcome['reasons']))
     for name, stats in groups:
         if stats['skipped']:
@@ -254,19 +304,24 @@ def main(argv=None):
     parser.add_argument('--series', type=group_arg, metavar='NAME=DIR[,DIR...]')
     parser.add_argument('--allow-driver-change', action='store_true',
                         help='Allow comparing groups captured under different NativeMetal CDHash builds')
+    parser.add_argument('--require-evidence', action='store_true',
+                        help='Require P1DISP01, display diagnostics, WindowServer snapshots, and input power logs')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
     groups = [(name, group_stats(runs)) for name, runs in args.group]
-    verdicts = {name: verdict(groups[0][1], stats, allow_driver_change=args.allow_driver_change)
+    verdicts = {name: verdict(groups[0][1], stats, allow_driver_change=args.allow_driver_change,
+                              require_evidence=args.require_evidence)
                 for name, stats in groups[1:]}
     if args.json:
         print(json.dumps({'groups': dict(groups), 'verdicts': verdicts}))
     else:
-        print(report(groups, allow_driver_change=args.allow_driver_change))
+        print(report(groups, allow_driver_change=args.allow_driver_change, require_evidence=args.require_evidence))
         if args.series:
             print('\n' + series_report(*args.series))
     if any(v['result'].startswith('refused (') for v in verdicts.values()):
         return 3
+    if args.require_evidence and any(v['result'] != 'pass' for v in verdicts.values()):
+        return 1
     return 0
 
 

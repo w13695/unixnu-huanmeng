@@ -183,10 +183,13 @@ class Matrix(FakeTablet):
         done = self.matrix('m', '--a', 'X=1', '--b', 'X=2 Y=3', '--reps', '3', '--dry-run')
         self.assertEqual(done.returncode, 0, done.stderr)
         runs = [line.split() for line in done.stdout.splitlines() if 'cp2077_bench.sh' in line]
-        self.assertEqual([run[1] for run in runs], ['m-a1', 'm-b1', 'm-b2', 'm-a2', 'm-a3', 'm-b3', 'm-s-01'])
+        self.assertEqual([run[1] for run in runs], ['m-a1', 'm-b1', 'm-b2', 'm-a2', 'm-a3', 'm-b3',
+                                                       'm-s-a-01', 'm-s-a-02', 'm-s-a-03',
+                                                       'm-s-b-01', 'm-s-b-02', 'm-s-b-03'])
         self.assertTrue(all('--cool 50' in ' '.join(run) for run in runs[:6]))
         self.assertNotIn('--cool', runs[6])
-        self.assertEqual((runs[0][-1:], runs[1][-2:], runs[6][-1:]), (['X=1'], ['X=2', 'Y=3'], ['X=1']))
+        self.assertIn('--continuous-seconds 1080', ' '.join(runs[6]))
+        self.assertEqual((runs[0][-1:], runs[1][-2:]), (['X=1'], ['X=2', 'Y=3']))
         self.assertFalse((self.fake / 'ssh.log').exists())
 
     def test_single_group_is_a_baseline(self):
@@ -198,13 +201,8 @@ class Matrix(FakeTablet):
         self.env['GAME_SECONDS'] = '2'
         done = self.matrix('m', '--b', 'X=2', '--b-pre', 'echo b >> /tmp/pre.log', '--reps', '1', '--cool', '0', '--sustain-min', '0.05',
                            '--sustain-group', 'b', '--sample', '0')
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        report = (self.run_dir('m-matrix.md')).read_text()
-        self.assertIn('**B against A: insufficient**', report)
-        self.assertIn('Sustained', report)
-        self.assertNotIn(str(self.workspace), report)
-        # Before B's short run and before the sustained phase of B.
-        self.assertEqual((self.fake / 'tmp/pre.log').read_text(), 'b\nb\n')
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('--sustain-group cannot bypass', done.stderr)
 
 
 if __name__ == '__main__':

@@ -2,6 +2,9 @@
 # cp2077_bench.sh <label> [--preset 1024x768|1024x724-q3] [--env-profile unplugged-ambient|cooler-or-ac]
 #                 [--manage-agents] [--host <host|user@host>] [--screenshot]
 #                 [--cool <gpu_c>] [--prof-at <seconds>]... [--sample <seconds>] [--ambient <c>]
+#                 [--power-source input-meter|external-meter|battery-proxy|unknown] [--power-log <path>]
+#                 [--expected-driver-cdhash <sha256>]
+#                 [--continuous-seconds <seconds> --continuous-command <remote command>]
 #                 [--pre <command>] [VAR=VALUE ...]
 #
 # --preset <name>:
@@ -48,7 +51,7 @@ set -u
 HERE=${0:A:h}
 ROOT=${UNIXNU_WORKSPACE:-${"$(git -C $HERE rev-parse --path-format=absolute --git-common-dir)":h}}
 SSHDIR=$ROOT/UniXNU/out/ssh
-USAGE="usage: cp2077_bench.sh <label> [--preset 1024x768|1024x724-q3] [--env-profile unplugged-ambient|cooler-or-ac] [--manage-agents] [--host <host|user@host>] [--screenshot] [--cool <gpu_c>] [--prof-at <s>]... [--sample <s>] [--ambient <c>] [--pre <command>] [VAR=VALUE ...]"
+USAGE="usage: cp2077_bench.sh <label> [--preset 1024x768|1024x724-q3] [--env-profile unplugged-ambient|cooler-or-ac] [--manage-agents] [--host <host|user@host>] [--screenshot] [--cool <gpu_c>] [--prof-at <s>]... [--sample <s>] [--ambient <c>] [--power-source <source>] [--power-log <path>] [--expected-driver-cdhash <sha256>] [--continuous-seconds <seconds> --continuous-command <remote command>] [--pre <command>] [VAR=VALUE ...]"
 LABEL=${1:?$USAGE}
 shift
 PROF_ATS=()
@@ -61,6 +64,11 @@ ENV_PROFILE=unplugged-ambient
 MANAGE_AGENTS=0
 HOST_ARG=${TABLET_HOST:-}
 SCREENSHOT=0
+POWER_SOURCE=unknown
+POWER_LOG=
+EXPECTED_DRIVER_CDHASH=
+CONTINUOUS_SECONDS=0
+CONTINUOUS_COMMAND=
 ENVS=()
 while (( $# )); do
   case $1 in
@@ -72,6 +80,11 @@ while (( $# )); do
     --preset) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; PRESET=$2; shift 2 ;;
     --env-profile) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; ENV_PROFILE=$2; shift 2 ;;
     --host) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; HOST_ARG=$2; shift 2 ;;
+    --power-source) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; POWER_SOURCE=$2; shift 2 ;;
+    --power-log) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; POWER_LOG=$2; shift 2 ;;
+    --expected-driver-cdhash) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; EXPECTED_DRIVER_CDHASH=$2; shift 2 ;;
+    --continuous-seconds) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; CONTINUOUS_SECONDS=$2; shift 2 ;;
+    --continuous-command) (( $# > 1 )) || { print -u2 "$1 needs a value"; exit 2 }; CONTINUOUS_COMMAND=$2; shift 2 ;;
     --manage-agents) MANAGE_AGENTS=1; shift ;;
     --screenshot) SCREENSHOT=1; shift ;;
     *=*) ENVS+=("$1"); shift ;;
@@ -101,6 +114,21 @@ case $ENV_PROFILE in
     print -u2 "unknown --env-profile: $ENV_PROFILE (expected unplugged-ambient or cooler-or-ac)"; exit 2
     ;;
 esac
+case $POWER_SOURCE in
+  input-meter|external-meter|battery-proxy|unknown) ;;
+  *) print -u2 "unknown --power-source: $POWER_SOURCE (expected input-meter, external-meter, battery-proxy, or unknown)"; exit 2 ;;
+esac
+if [[ -n $POWER_LOG && ! -s $POWER_LOG ]]; then
+  print -u2 "--power-log is missing or empty: $POWER_LOG"
+  exit 2
+fi
+CONTINUOUS=0
+if [[ -n $CONTINUOUS_COMMAND || $CONTINUOUS_SECONDS != 0 ]]; then
+  [[ -n $CONTINUOUS_COMMAND && $CONTINUOUS_SECONDS == <-> && $CONTINUOUS_SECONDS -gt 0 ]] || {
+    print -u2 '--continuous-seconds and --continuous-command must be supplied together'; exit 2
+  }
+  CONTINUOUS=1
+fi
 
 EXPECT_RENDER_EFFECTIVE=${EXPECT_RENDER:-$DEFAULT_EXPECT_RENDER}
 PROF_ATS=(${(on)PROF_ATS})
@@ -163,6 +191,10 @@ stop_agents() {
   AGENTS_STOPPED=1
   t "U=\$(id -u); for l in ${BENCH_AGENTS[*]}; do launchctl disable gui/\$U/\$l 2>/dev/null && d=disabled || d=FAIL; launchctl bootout gui/\$U/\$l 2>/dev/null && r=stopped || r=not-running; echo \"\$l \$d \$r\"; done" \
     > $OUT/agents-stop.log 2>&1 || true
+  if grep -q 'FAIL' $OUT/agents-stop.log 2>/dev/null; then
+    print -u2 'agent stop failed; refusing to start the benchmark'
+    return 1
+  fi
 }
 
 restore_agents() {
@@ -228,6 +260,20 @@ telemetry() {
   t "sysctl -n kern.unixnu_disp_diag 2>/dev/null | grep -E '^\[(thermal|thermal lmh|gpu dcvs)\]'; sysctl -n kern.unixnu_charger_diag 2>/dev/null | head -2; pmset -g batt | tail -1${1:+; ps -axo pcpu,comm -r | head -9 | cut -c1-110}"
 }
 
+# Capture the display/compositor evidence required for a combination verdict.
+# The binary P1DISP01 snapshot is redirected directly from ssh so command
+# substitution cannot corrupt NUL bytes.
+capture_display_snapshot() {
+  local tag=${1:?snapshot tag}
+  t "sysctl -n kern.unixnu_disp_diag 2>/dev/null > /tmp/cp2077_${LABEL}_${tag}_disp_diag.txt || true; \
+      ps -axo pid,pcpu,rss,time,comm,args 2>/dev/null > /tmp/cp2077_${LABEL}_${tag}_ps.txt || true; \
+      W=\$(pgrep -x WindowServer 2>/dev/null | head -1); \
+      if [ -n \"\$W\" ]; then ps -M -p \"\$W\" 2>/dev/null > /tmp/cp2077_${LABEL}_ps_ws_threads.txt || true; fi"
+  if [[ $tag == t1 ]]; then
+    ssh $SSH_OPTS $REMOTE "sysctl -b kern.unixnu_p1disp01 2>/dev/null" > $OUT/p1disp01.bin 2>/dev/null || true
+  fi
+}
+
 sample_threads() {
   local tag=${1:-mid}
   local raw
@@ -276,17 +322,22 @@ dst.write_text(json.dumps(doc, indent=2) + \"\\n\")
 if t 'pgrep -x Cyberpunk2077 >/dev/null'; then
   print -u2 'Cyberpunk2077 is already running on the tablet'; exit 1
 fi
-stop_agents
+stop_agents || exit 1
 t 'osascript -e "tell application \"Activity Monitor\" to quit" >/dev/null 2>&1; true'
 if (( COOL > 0 )); then
   t 'nohup /usr/bin/caffeinate -d -t 1200 >/dev/null 2>&1 & echo $! > /tmp/cp2077_cool_caffeinate.pid'
+  COOLED=0
   for i in {1..40}; do
     G=$(t "sysctl -n kern.unixnu_disp_diag | grep -E '^\[thermal\]'" | sed -E 's/.* gpu ([0-9.]+)\/.*/\1/')
     print "cooling: gpu=$G"
-    [[ -n $G ]] && (( G < COOL )) && break
+    if [[ -n $G ]] && (( G < COOL )); then
+      COOLED=1
+      break
+    fi
     sleep 30
   done
   t 'kill $(cat /tmp/cp2077_cool_caffeinate.pid) 2>/dev/null; rm -f /tmp/cp2077_cool_caffeinate.pid'
+  (( COOLED )) || { print -u2 "GPU did not cool below ${COOL} C within 20 minutes; refusing the run"; exit 1; }
 fi
 LOCKED=$(t "/usr/bin/python3 -c 'import ctypes,ctypes.util as u
 cf=ctypes.cdll.LoadLibrary(u.find_library(\"CoreFoundation\")); cg=ctypes.cdll.LoadLibrary(u.find_library(\"CoreGraphics\"))
@@ -312,16 +363,28 @@ CRASH_BEFORE=$(t 'ls -1 "$HOME/Library/Logs/DiagnosticReports"/Cyberpunk2077* 2>
   print '== META'
   print "preset=$PRESET"
   print "env_profile=$ENV_PROFILE"
+  print "power_source=$POWER_SOURCE"
+  print "load_mode=$([[ $CONTINUOUS == 1 ]] && print continuous || print benchmark)"
   print "manage_agents=$MANAGE_AGENTS"
   print "expect_render=$EXPECT_RENDER_EFFECTIVE"
 } > $OUT/telemetry.txt
 
+capture_display_snapshot t0
+
 ENVSTR=
 (( ${#ENVS} )) && ENVSTR=${(j: :)${(q)ENVS}}
-PID=$(t "cd \"$GAME_DIR\" && nohup env $ENVSTR /usr/bin/caffeinate -d -i -u ./Cyberpunk2077 -benchmark -skipStartScreen \
+GAME_ARGS='-benchmark -skipStartScreen'
+(( CONTINUOUS )) && GAME_ARGS=''
+PID=$(t "cd \"$GAME_DIR\" && nohup env $ENVSTR /usr/bin/caffeinate -d -i -u ./Cyberpunk2077 $GAME_ARGS \
   > /tmp/cp2077_$LABEL.log 2>&1 & sleep 3; pgrep -x Cyberpunk2077 | head -1")
 [[ -n $PID ]] || { print -u2 'game did not start'; t "tail -20 /tmp/cp2077_$LABEL.log"; exit 1 }
 print "started pid=$PID"
+DRIVER_LINE=$(driver)
+print "$DRIVER_LINE" >> $OUT/telemetry.txt
+if [[ -n $EXPECTED_DRIVER_CDHASH && $DRIVER_LINE != *"CDHash=$EXPECTED_DRIVER_CDHASH"* ]]; then
+  print -u2 "NativeMetal CDHash mismatch: expected $EXPECTED_DRIVER_CDHASH, got $DRIVER_LINE"
+  exit 1
+fi
 START=$SECONDS
 if (( SAMPLE > 0 )); then
   TO=1200 t "rm -f /tmp/cp2077_stop_$LABEL; i=0; S=\$(date +%s); while [ ! -e /tmp/cp2077_stop_$LABEL ]; do echo \"== SAMPLE \$i t=\$(( \$(date +%s) - S ))s\"; sysctl -n kern.unixnu_charger_diag | head -1; sysctl -n kern.unixnu_cpufreq; sysctl -n kern.unixnu_disp_diag | grep -E '^\[(gpu dcvs|thermal|thermal lmh)\]'; i=\$(( i + 1 )); sleep $SAMPLE; done" \
@@ -343,6 +406,12 @@ capture_mid() {
   fi
   MID_DONE=1
 }
+if (( CONTINUOUS )); then
+  print "continuous_seconds=$CONTINUOUS_SECONDS route_command_supplied=1" >> $OUT/telemetry.txt
+  TO=$(( CONTINUOUS_SECONDS + 120 )) t "($CONTINUOUS_COMMAND) & route_pid=\$!; sleep $CONTINUOUS_SECONDS; kill -TERM \$route_pid 2>/dev/null || true; wait \$route_pid 2>/dev/null || true"
+  RESULT_AT=$CONTINUOUS_SECONDS
+  sleep 2
+else
 while true; do
   sleep 5
   ELAPSED=$(( SECONDS - START ))
@@ -363,6 +432,7 @@ while true; do
   fi
   (( ELAPSED > 600 )) && { print -u2 'timeout'; break }
 done
+fi
 sleep 5
 collect_capture
 (( ARMED )) && print "P0-1 for ${ARMED}s was armed but never written"
@@ -372,6 +442,7 @@ if (( !MID_DONE )) && t "kill -0 $PID 2>/dev/null"; then
 fi
 stop_sampler
 { print "== POST t=$(( SECONDS - START ))s"; telemetry procs } >> $OUT/telemetry.txt
+capture_display_snapshot t1
 stop_game
 if (( SCREENSHOT )); then
   t "/usr/sbin/screencapture -x /tmp/cp2077_${LABEL}_post.png 2>/dev/null || true"
@@ -382,6 +453,14 @@ if [[ -n ${LATEST:-} && ${LATEST:-} != $BEFORE ]]; then
   print "result=$LATEST" >> $OUT/telemetry.txt
 fi
 $SCP "$REMOTE:/tmp/cp2077_$LABEL.log" $OUT/game.log 2>/dev/null
+for tag in t0 t1; do
+  $SCP "$REMOTE:/tmp/cp2077_${LABEL}_${tag}_disp_diag.txt" $OUT/${tag}_disp_diag.txt 2>/dev/null || true
+  $SCP "$REMOTE:/tmp/cp2077_${LABEL}_${tag}_ps.txt" $OUT/${tag}_ps.txt 2>/dev/null || true
+done
+$SCP "$REMOTE:/tmp/cp2077_${LABEL}_ps_ws_threads.txt" $OUT/ps_ws_threads.txt 2>/dev/null || true
+if [[ -n $POWER_LOG ]]; then
+  cp -p $POWER_LOG $OUT/power.log
+fi
 if (( SCREENSHOT )); then
   $SCP "$REMOTE:/tmp/cp2077_${LABEL}_mid.png" $OUT/screen-mid.png 2>/dev/null || true
   $SCP "$REMOTE:/tmp/cp2077_${LABEL}_post.png" $OUT/screen-post.png 2>/dev/null || true
@@ -398,11 +477,11 @@ if [[ -s $OUT/samples.txt && -s $OUT/metrics.json ]]; then
   python3 $HERE/parse_cp2077_samples.py $OUT/samples.txt --window $(( END > LENGTH ? END - LENGTH : 0 )):$END | tee $OUT/samples-summary.txt
 fi
 RENDER_MISMATCH=0
-if ! grep -q "render ${EXPECT_RENDER_EFFECTIVE}," $OUT/summary.txt 2>/dev/null; then
+if (( ! CONTINUOUS )) && ! grep -q "render ${EXPECT_RENDER_EFFECTIVE}," $OUT/summary.txt 2>/dev/null; then
   print "RENDER-MISMATCH (expected ${EXPECT_RENDER_EFFECTIVE})"
   RENDER_MISMATCH=1
 fi
-python3 - "$OUT" "$LABEL" "$PRESET" "$ENV_PROFILE" "$MANAGE_AGENTS" "$EXPECT_RENDER_EFFECTIVE" "${AMBIENT:-}" "$PRI48R_THREADS" "$CRASH_DELTA" "$RENDER_MISMATCH" "${LATEST:-}" <<'PY'
+python3 - "$OUT" "$LABEL" "$PRESET" "$ENV_PROFILE" "$MANAGE_AGENTS" "$EXPECT_RENDER_EFFECTIVE" "${AMBIENT:-}" "$PRI48R_THREADS" "$CRASH_DELTA" "$RENDER_MISMATCH" "${LATEST:-}" "$POWER_SOURCE" "$POWER_LOG" "$CONTINUOUS" "$CONTINUOUS_SECONDS" <<'PY'
 import json, re, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -421,6 +500,12 @@ meta = {
     "crash_reports_delta": int(sys.argv[9]),
     "render_mismatch": bool(int(sys.argv[10])),
     "result_dir": sys.argv[11] or None,
+    "power_source": sys.argv[12],
+    "power_log": "power.log" if (out / "power.log").is_file() else None,
+    "load_mode": "continuous" if bool(int(sys.argv[14])) else "benchmark",
+    "continuous_seconds": int(sys.argv[15]),
 }
 (out / "run_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+if meta["load_mode"] == "continuous":
+    (out / "meta.json").write_text(json.dumps({"label": meta["label"], "wall_dt_s": meta["continuous_seconds"]}, indent=2) + "\n")
 PY

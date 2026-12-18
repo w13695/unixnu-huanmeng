@@ -143,6 +143,15 @@ class Compare(TempCase):
         self.assertNotIn(str(self.root), report)
         self.assertIn('| avg_fps |', report)
 
+    def test_combination_evidence_gate_is_fail_closed(self):
+        base_runs = [write_run(self.root / f'base{i}', [50] * 20) for i in range(3)]
+        cand_runs = [write_run(self.root / f'cand{i}', [45] * 20) for i in range(3)]
+        base = self.tool.group_stats(base_runs)
+        cand = self.tool.group_stats(cand_runs)
+        result = self.tool.verdict(base, cand, require_evidence=True)
+        self.assertEqual(result['result'], 'inconclusive (evidence)')
+        self.assertTrue(any('p1disp01.bin' in reason for reason in result['reasons']))
+
 
 # As NativeMetal writes it (rust/native-metal-v2-ffi/src/lib.rs, the P0-1 report). {0} to {2} are the frame-correlation fields.
 DUMP = """[NM-PROF-MULTI pid=7 submits=3/3 elided_empty=0] total=1.80ms gap=0.10ms (gmem=0.00ms/0 sys=1.20ms/3 cs=0.30ms/1 csind=0.20ms/1 blit=0.10ms/2 other=0.00ms) draws=30 bar=4

@@ -2,6 +2,14 @@
 
 更新时间：2026-12-18
 
+### 0-perf-ab-harness-20261218. 真实设备 A/B 执行骨架已落地（主机验证通过，Not run on hardware）
+
+- **组件 manifest**：新增 [`manifest/perf-component-manifest.json`](manifest/perf-component-manifest.json) 与 [`scripts/perf-suite/generate_component_manifest.py`](scripts/perf-suite/generate_component_manifest.py)。清单固定根工作区以及 `UniXNU`、`UniXNU-sheng`、`UniXNU-sm8550-common`、`Adreno740`、`AdrenoMetal`、`NativeMetal`、`uefi-sheng`、`LLM-Docs` 的 40 位 commit。矩阵正式运行前执行 `--check`，组件漂移即停止。根仓库 commit 不作为漂移条件，因为清单本身随根仓库提交更新。
+- **前置门禁**：`cp2077_bench.sh` 对 GPU 冷却 20 分钟超时、agent 停止失败、主机临时目录不可写、可选 NativeMetal CDHash 不符直接拒绝。保留 UserSettings、解锁会话、SSH、预设和 stale game 检查。
+- **显示与功耗证据**：每次运行采集 `p1disp01.bin`、`t0/t1_disp_diag.txt`、`t0/t1_ps.txt`、`ps_ws_threads.txt`，并支持 `--power-source input-meter|external-meter` 与 `--power-log`。`cp2077_compare.py --require-evidence` 对缺任一显示链路证据或输入功率日志返回 `inconclusive`，CLI 非零退出。
+- **两阶段负载**：短测仍使用现有 3-run、交错 A/B 和 FPS/P99 门槛。组合持续阶段默认 A、B 各 3 次，每次至少 18 分钟，要求输入功率或外部功率计。新增 `--continuous-seconds` + `--continuous-command`，以非 benchmark 游戏进程执行调用方提供的固定路线命令，并从 `P1DISP01` 计算连续显示帧时间。没有路线命令不会把重复 benchmark 当作连续负载，矩阵在主机侧停止。
+- **验证**：`zsh -n` 两个 CP2077 shell 脚本通过，Python 编译检查通过，完整 `TMPDIR=/private/tmp python3 -I -B -m unittest discover -s scripts/tests -v` 为 **72/72 OK**。未执行 fastboot、SSH 平板连接、镜像构建或真实设备测试，性能收益仍未证明。
+
 目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
 
 > **并行设备 OPD2513 / iceland（2026-12-05）**：一加平板 3 Pro 的 Phase 0 只读复验已写入 [`docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md`](docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md) 第 6 节。版本仍是 `16.0.9.403`，自动 OTA 关着，Bootloader 仍锁，平板零写入。卡在系统里没有登录中的一加账号，官方深度测试资格还没拿到。不要把 `sheng` 的镜像或 `fastboot boot` 用到这台平板上。

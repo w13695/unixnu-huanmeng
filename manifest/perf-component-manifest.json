@@ -1,0 +1,91 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-18T01:07:25+00:00",
+  "workspace": {
+    "path": ".",
+    "branch": "main",
+    "commit": "a1a7eddba4e4b0e12d28449cc0a66266abc1e6b7",
+    "tracked_worktree_dirty": true,
+    "untracked_or_ignored_status": [
+      "M HANDOFF.md",
+      " M scripts/nm-perf/cp2077_bench.sh",
+      " M scripts/nm-perf/cp2077_compare.py",
+      " M scripts/nm-perf/cp2077_matrix.sh",
+      " M scripts/tests/test_cp2077_bench_runner.py",
+      " M scripts/tests/test_cp2077_perf_tools.py",
+      "?? manifest/perf-component-manifest.json",
+      "?? scripts/nm-weather-probe/",
+      "?? scripts/perf-suite/generate_component_manifest.py",
+      "?? scripts/tests/test_component_manifest.py"
+    ]
+  },
+  "target_device": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB DRAM)",
+  "target_os": "macOS 27.3 (profile macos-27.3-26C5035r)",
+  "components": [
+    {
+      "path": "UniXNU",
+      "description": "XNU / macOS build tree",
+      "repository_root": "UniXNU",
+      "branch": "main",
+      "commit": "87b2f37f56cfc90180720b190779356b7b597926",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "UniXNU-sheng",
+      "description": "Sheng board and platform layer",
+      "repository_root": "UniXNU-sheng",
+      "branch": "main",
+      "commit": "e7143ce02a8a03ca38d4e611a6e49beb3bd8cb8a",
+      "tracked_worktree_dirty": true,
+      "tracked_diff_sha256": "03477d1bf797322622792fc6768d43c740ddecc4562b0e884e8a42a897a8201f"
+    },
+    {
+      "path": "UniXNU-sm8550-common",
+      "description": "SM8550 shared definitions",
+      "repository_root": "UniXNU-sm8550-common",
+      "branch": "main",
+      "commit": "2dc650ca76ae38715cd0712e60a44b14fe251745",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "UniXNU/drivers/Adreno740",
+      "description": "Adreno740 GPU driver",
+      "repository_root": "UniXNU/drivers/Adreno740",
+      "branch": "local/owned-map-on-18384cb",
+      "commit": "f98fc68f67ba49ccbe8d47200a35bdcb287aace9",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "UniXNU/drivers/AdrenoMetal",
+      "description": "AdrenoMetal compatibility layer",
+      "repository_root": "UniXNU/drivers/AdrenoMetal",
+      "branch": "local/hdr-argument-encoder-on-85832c3",
+      "commit": "aa461d29ba9a619cd7c58fca9f54c0e89569c6b8",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "NativeMetal",
+      "description": "NativeMetal GPU backend",
+      "repository_root": "NativeMetal",
+      "branch": "local/integration-20261202-2077",
+      "commit": "5c460adc71f0039ff5c1893207ff99fc8f599d9b",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "uefi-sheng",
+      "description": "Sheng UEFI firmware",
+      "repository_root": "uefi-sheng",
+      "branch": "sheng",
+      "commit": "ec496e3ff2d4edf7df3fb06800397f44d776820c",
+      "tracked_worktree_dirty": false
+    },
+    {
+      "path": "LLM-Docs",
+      "description": "Build and integration documentation mirror",
+      "repository_root": "LLM-Docs",
+      "branch": "main",
+      "commit": "cc80d23f6779279b3870669be21cc44d2d6ac165",
+      "tracked_worktree_dirty": false
+    }
+  ]
+}
