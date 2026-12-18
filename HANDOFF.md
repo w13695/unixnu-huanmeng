@@ -2,6 +2,24 @@
 
 更新时间：2026-12-18
 
+### 0-cd88dp4-boot-blackscreen-and-adsp-diag-20261218. `cd88dp4-16k` 开机黑屏根因 100% 闭环修复（`AppleKeyStoreState c4f2f65`、`UniXNU 716bf7aa`；主机全绿，待插盘构建 `cd88dp5-16k`，Not run on hardware）与 `cd88dp3-16k` 无声诊断
+
+- **`cd88dp4-16k` 开机苹果标后黑屏（背光亮、无按键响应、不回 UEFI 菜单）100% 根因闭环**：
+  - **实机日志与构建比对**：回滚 `cd88dp3-16k` 后拉取 `cd88dp4-16k` 残存 BootLog（`untagged-10bee17e`：`slots_written=7`、`uptime_s=12`、`state=2`）与构建日志比对确认：① 全部用户态 payload（`gpuaddon`/`trustcache`/`vroot`/`scratch-data.img`/`hardware.dtb`）与正常启动的 `cd88dp3-16k` 逐字节一致，仅 `kernel.macho` 含 2 笔新增改动（`AppleKeyStoreState 546fabc` 与 `UniXNU-sheng-feat-usbc-dp dce295b` + `QcomDwc3 4d36e0d`）；② 空 USB-C 口启动路径中 7 个 DP/睡眠/USB 改动文件均不触发新硬件路径，唯独 `NativeKeyStoreEvents.cpp` selector `31`（`aks_get_configuration`）会在每次开机被调用 4 次（`cd88dp3-16k` 实测 `kern.unixnu_aks_diag`：`31:4:0xe00002c7`）；③ BootLog 在 `19.62s` `WindowServer[174]` 接管 DPU 切黑（`sfi=9`）、`26.4s` `GpuPowerProbe` 走到 `stage 97 rows 42` 后于 `#slot 6`（`26.7s`）骤停，`00000000000000c9..cb.tracev3` 3 次启动全为 0 B。
+  - **指令级与 XNU 源码级实锤**：
+    - 反汇编 Apple `AppleKeyStore.framework` 的 `aks_get_configuration`（`+0x58: mov w19, #0x8000`、`+0x88: mov w1, #0x1f`）：selector `31` 传入 **`0x8000`（32 KiB > 4096 B in-band 上限）** 输出缓冲；而此前已实现的 selector `17`/`35`（`aks_get_device_state` / `aks_get_extended_device_state`）均传 `0x1000`（4096 B）走 `args->structureOutput`，导致 `NativeKeyStoreEvents.cpp` 的 `args->structureOutputDescriptor` 分支此前从未在实机执行过。
+    - 核查上游 XNU 源码 `iokit/Kernel/IOUserClient.cpp:5201`：`is_io_connect_method` 通过 `IOMemoryDescriptor::withAddressRange(ool_output, *ool_output_size, kIODirectionIn, current_task())` 创建 `outputMD` 后**不调用 `prepare()`**（`_wireCount == 0`）。
+    - `NativeKeyStoreEvents.cpp:192` 的 `writeOutput()` 直接调用 `args->structureOutputDescriptor->writeBytes(0, data, n)` 而漏掉 `prepare()`/`complete()`（对比 `QcomBaseband/baseband/coachz_baseband.cpp:780` 与 `ShengEthernet.cpp:402` 均有 `prepare()`/`complete()`）；XNU `iokit/Kernel/IOMemoryDescriptor.cpp:2705 -> :3476 -> :3315` 在 `IOGeneralMemoryDescriptor::dmaCommandOperation` 立即触发 **`if (!_wireCount) panic("IOGMD: not wired for the IODMACommand");`**！
+    - 因 `WindowServer` 已把 DPU 切离 GOP 帧缓冲且 `boot-args` 带 `uefi-watchdog=0`，`xnu-panic-screen.c` 写旧 GOP 后关中断 `wfe` 停核，表现即「苹果标后黑屏、背光亮着、不回引导菜单」。
+    - 同时反汇编核对 `aks_get_configuration` 15 项 DER 键表（`gp`/`bd`/`mua`/`epp`/`etp`/`cf`/`uuuid`/`guuid` 等）及本机实机 `MKBGetDeviceConfigurations(NULL)` / `MKBDeviceGetGracePeriod(NULL)`，确认 `native_aks_encode_config()` 的 127 B DER SET 键名、标签类型与默认值 100% 对齐真机 macOS。
+- **修复与主机验证（零 AI 署名、未 push，Not run on hardware）**：
+  - **`UniXNU/drivers/AppleKeyStoreState @ c4f2f65`**（`UniXNU @ 716bf7aa` 同步子模块指针）：在 `writeOutput()` 对 `args->structureOutputDescriptor` 补齐 `prepare()` → 校验 `writeBytes(0, data, n) == n` → 无论成功/短写均 `complete()`，避免未 wire panic 与 wire 泄漏；升级 `test_closed_boundary.py` 宿主替身在 `writeBytes()` 中强制 `assert(wireCount > 0)`，并新增 `prepare()` 失败与短写回归测试。
+  - **主机 ASan/UBSan `-Wall -Wextra -Werror` 全部 PASS**：`UniXNU/drivers/AppleKeyStoreState/test_closed_boundary.py` PASS；`UniXNU-sheng-feat-usbc-dp/scripts/check-sheng-dp-host.py`（`cc` 208 + `c++` 208 + wiring）PASS。
+- **`cd88dp3-16k` 当前开机 Apple Music / 网页无声实机定位（On hardware 诊断完成，未改机）**：
+  - 排除 FairPlay/DRM：`libunixnu_music_bridge.dylib` + `unixnu-corefp-helper` + 6 个 CoreFP `.so` 均正常，日志实证 `warmup corefp kd_fps_decrypt=ready` → `KSM CKC OK (len=1100)`；100 ms 后 `coreaudiod` 对 `ShengAudioDevice` `StartIO` 报 `0x77686174`（`2003329396` `'what'`）→ `MPCEnginePlayerError 17`。
+  - 根因：本次从 Windows 11 回滚后热重启进入 macOS 时整个 ADSP 子系统（`adsp=2`）未拉起——实测 `IOServiceGetMatchingService("ShengAudio") == 0x0`、`kern.unixnu_mic_diag` `st=0`、`kern.unixnu_charger_diag` `battery: st=2 pct=0`、`kern.unixnu_dp_status` `alt=0(0)`（疑似热重启残留 `slave-kernel > 0` 触发 `AdspProbe.cpp:556` `fail(StFirmware, -114)`，待下一次冷启/重启后拉 `sysctl -b kern.unixnu_prev_log` 取确切 `[adsp]` 失败码）。
+- **下一步**：① 用户重新接回外置盘 `/Volumes/12873` 后，挂载 `/Volumes/12873/UniXNU-build.sparsebundle`，基于 `UniXNU @ 716bf7aa`（`AppleKeyStoreState @ c4f2f65`）+ `UniXNU-sheng-feat-usbc-dp @ dce295b` + `NativeMetal @ 01c7cea` 构建、离线全检并打包 **`cd88dp5-16k`** 至外置盘；② 用户重启平板时顺带抓取 `kern.unixnu_prev_log` 核对本次 ADSP 失败码并验收 `cd88dp5-16k` 全部 5 项修复。
+
 ### 0-cd88dp3-live-5fixes-20261218. `cd88dp3-16k` 实机验收与 5 项缺陷根因闭环修复（`QcomDwc3 4d36e0d`、`UniXNU-sheng-feat-usbc-dp dce295b`、`AppleKeyStoreState 546fabc`、`UniXNU dcf039ef`；主机全绿，Not run on hardware）
 
 - **`cd88dp3-16k`（16 KiB + `dp=3`）实机验证结果（Skyworth `F27G67Q Pro` 2560×1440@144Hz，On hardware）**：
