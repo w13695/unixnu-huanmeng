@@ -1,6 +1,28 @@
 # Handoff：小米平板 6S Pro（sheng）上的 macOS 27.3
 
-更新时间：2026-12-19
+更新于：2026-12-19
+
+### 0-appletv-diag-and-clamshell-live-20261219. 带供电 C2DP 与合盖切主屏实机通过（On hardware）；Apple TV 双根因诊断闭环与后续 TODO 落盘
+
+- **带供电 C2DP 线 & 合盖主屏切换实机结果（On hardware）**：
+  - 用户实测确认：**带反向 PD 供电的 C2DP 线已可稳定插上使用**（同时充电 + 外接 DP 出图不再崩溃），且**合盖后可按 MacBook 逻辑触发主显示器切换到外接屏**；
+  - 唯一待优化体验：**合盖切换主显示器的过渡过程略显卡顿**（记入下方 TODO）。
+- **Apple TV 播放问题 100% 实锤双根因（平板实机日志 + `.ips` 崩溃报告 + 系统框架反汇编 + 本机 `IOSurface` 实验）**：
+  1. **剧集黑屏无法播放 — Apple SEP / FairPlay Streaming `-42966`（TODO，后续研究）**：
+     - 现场 `TV[1355]` 日志实锤 `AVContentKeySession` / `FigContentKeyBoss` 正常取得证书，但调用 Apple 进程内 FPS（`com.apple.han` `SU5w9IgPxSEXTjNDt9IiuqxEKWM`）生成 SPC 时返回 **`-42966`**（`AVFoundationErrorDomain Code=-11800`，`errorEvent: fpsKeyFetch`）；内核侧 `kern.unixnu_fp_calls` 14 次调用全部返回 `rc=0x0`。
+     - 与此前 Apple Music 遇到的缺 Apple SEP 硬件 FairPlay 限制一致（`iokit-fairplay-uc-call-report.patch`）；Apple Music 依靠专用 `MusicBridge` + `unixnu-corefp-helper` 进程内音频软解绕过，而 **`TV.app` 尚无 FairPlay 视频流软解桥接**。
+  2. **外接显示屏播放时触发 `WindowServer` 崩溃 — 受保护 `IOSurface` 无 CPU 基址（TODO，修法已明确）**：
+     - 现场 `WindowServer-2026-12-18-083357.ips` 为 `ws_main_thread` `EXC_CRASH / SIGABRT`：`__assert_rtn` ← `SkyLight WSCompositeDestinationCreateWithMetalTexture` ← `SLCADisplay::render_update`。
+     - 崩前 16 ms 日志 + `IOMobileFramebuffer`/`QuartzCore`/`SkyLight` 反汇编 + 本机 macOS `IOSurface` 实测闭环：播 `TVPVideoRangeDolbyVision` 且双屏触发 `ExternalProtectionStatusChanged` 时，`QuartzCore` 调用 `IOMobileFramebufferGetProtectionOptions`（selector `0x52` / `82`），内核基类对内屏返回 `1`（`Updating protection status to 1`）；`WindowServer` 据此为 `3048×2032` `BGRA8Unorm` 合成帧缓冲加上 `IOSurfaceProtectionOptions = 1`；XNU 禁止受保护 `IOSurface` 的用户态 CPU 映射（本机实测 `lockRc=0x0 base=0x0`），`NativeAdrenoMetalV2.mm:38734` 判 `!surfBase` 报 `iosurface_empty_geom` 返回 `nil`，导致 `SkyLight` 断言 `SIGABRT`。
+     - **待实施修法**：先核查上游，再确认 `IOMobileFramebufferLegacy` selector `82`（`get_protection_options`）虚表位，在 `NativeLegacyDisplay` 与 `ShengExternalDisplay` 如实返回 `0`（无 Apple DCP 硬件内容保护）。
+- **外部参考仓库调研备忘（`zus12873/nx789j-hakios-ios26`）**：
+  - 其 `MiniIOMobileFramebuffer.cpp` 将 selector `82`（`kFBMethodGetProtectionOptions`）清零返回 `0`，侧面印证上述防崩方案；其 FairPlay 方案面向 App Store `.ipa` `apple_protect_pager` 而非 FPS 视频流。
+  - 后续可借鉴项（已对照剔除 `UniXNU` 已有项）：① ARM64 `FEAT_SSBS2` / `Range TLBI`（`+tlb-rmi`）/ `16-bit ASID` 内核补丁；② `QcomIris` 硬件视频编码（当前 `VtHost.cpp` 中 `VtEncoder = false`）；③ 免 SEP 的 iCloud/AuthKit/独立 APNs 用户态隔离方法论；④ `redwood_metal_primer` 进程外隔离着色器预热与发布前 `--sweep` 回归门禁。
+- **后续 TODO 队列**：
+  - [ ] **WindowServer 受保护 `IOSurface` 防崩修复**：`NativeLegacyDisplay` / `ShengExternalDisplay` 覆写 `IOMobileFramebufferGetProtectionOptions`（selector `82`）返回 `0`。
+  - [ ] **外接屏合盖主屏切换卡顿优化**：实机采样合盖切换窗口期的 `WindowServer` / `ShengDisplayStandby` / `ShengExternalDisplay` 耗时并平滑过渡。
+  - [ ] **Apple TV+ Apple SEP / FairPlay Streaming（`-42966`）研究**：探索无 Apple SEP 硬件下的 FPS 视频流解密可行性。
+  - [ ] **USB Host 外设枚举修复（`@`）**：`usb-host0` 供电属性、SM8550 DWC3 Host `GFLADJ`/`GUCTL` quirks 与 EP0 `0xe00002ed`。
 
 ### 0-cd88dp6-weather-vfx-and-dp-unplug-fixes-20261219. **`cd88dp6-16k`** 16K 镜像构建、全量离线二进制审计与外置盘打包完成（DP 拔线防重启 `UniXNU-sheng-feat-usbc-dp @ cb63ff8` + 天气 3D 背景云层 VFX 渲染 `NativeMetal @ 0758560` & `UniXNU-sheng-feat-usbc-dp @ 367aba2`；全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像全部干净卸载）
 
