@@ -2,6 +2,30 @@
 
 更新时间：2026-12-18
 
+### 0-cd88dp3-live-5fixes-20261218. `cd88dp3-16k` 实机验收与 5 项缺陷根因闭环修复（`QcomDwc3 4d36e0d`、`UniXNU-sheng-feat-usbc-dp dce295b`、`AppleKeyStoreState 546fabc`、`UniXNU dcf039ef`；主机全绿，Not run on hardware）
+
+- **`cd88dp3-16k`（16 KiB + `dp=3`）实机验证结果（Skyworth `F27G67Q Pro` 2560×1440@144Hz，On hardware）**：
+  - **外接扩展屏出图首次成功**：`Colorimetry=1` 修复彻底消除 `'b3a8'`/`WindowServer` 崩溃；在系统设置降频至 `2560×1440@60Hz` 后外屏完整点亮 2560×1440 桌面壁纸与多屏扩展（`flips=221/221`、`m/n=2417/27000`）；天气 App 不再触发整机冻结。
+  - **现场实测暴露 5 项待修缺陷**（已从平板现场日志、`LockScreen.appex` 崩溃报告、本地 macOS 反汇编及 Linux 主线源码全部完成 100% 根因闭环）：
+    1. **系统设置 → 锁定屏幕空白页**：现场 3 份 `LockScreen-*.ips` 全为 `LockScreen + 0x9548` `EXC_BREAKPOINT`；反汇编实证 `LockScreenController.fetchDeviceGracePeriod()` 调用 `MKBDeviceGetGracePeriod(NULL)` → `aks_get_configuration`（selector `31`），实机 `kern.unixnu_aks_diag` 返回 `31:4:0xe00002c7`（`kAksUnsupported`）导致 Swift 对 `NULL` 强解包崩溃。
+    2. **DP `2560×1440@144Hz` / `120Hz` 仅顶部约 28 px 菜单栏可见、下半屏黑屏**：实机 `kern.unixnu_dp_status` 证实 `dual=0`；单 LM 处理 `590.97 MHz` 像素时钟远超 SM8550 UEFI `MDP_CLK`（~345–460 MHz）导致扫描截断，且原双 LM 路径缺失 SM8550 `DPU_MIXER_SOURCESPLIT` 必需的 `DMA5 OUT_XY = slice_left` 与 `CTL_LAYER_EXT4(LM_4/LM_5) = 0x22`。
+    3. **DP `2560×1440@60Hz` 画面左侧约 10% 处出现黑色/虚线竖带**（对比 144 Hz 菜单栏无竖带，已排除显示器硬件故障）：对照 Linux `torvalds/linux` `dp_ctrl.c` / `dpu_encoder_phys_vid.c` / `dpu_hw_intf.c` 查出三处偏差——① 旧简化 64 符号 TU 估算在 `1440p60/120/144` 上给出**负 TU 误差**（如 `-0.001686` / `-0.031389`），违反硬件非负误差约束导致 DP TX 视频 FIFO 行中溢出（`ready=0x8001`）；② `sheng_dp_dpu_plan_mode()` 遗漏 DP widebus 右下对齐 porch 平移；③ `ShengDp.cpp` 向 `INTF_CONFIG`（bit 23）和 `INTF_CONFIG2`（bit 24）写入了非 Linux 位。
+    4. **显示器未通电插 C2DP 线误触发扩屏/隔空播放并崩溃，及带反向 PD 供电的 C2DP 线同时充电+DP 输出直接崩溃**：① 旧 `ShengDp.cpp` 在 `dpcd=1, edid=0, modes=0` 时仍强行训练并伪造 `1920×1080@60` 热插拔；② PD 反向供电介入或小米快充 `ChargeHostRole` 触发 `qcom_ucsi_request_data_host()`（`DR_Swap`）后，ADSP 下发新 `USBC_NOTIFY_IND`，旧 `ShengDp.cpp` 在 `dpuActive == true`（`INTF_0` 正在扫描）时直接复位 QMP DP PHY PLL 并关停 DISPCC 时钟导致总线挂死崩溃。
+    5. **插着外接显示器进深睡再唤醒整机崩溃**：`ShengSleep.cpp` 未静默关闭 `ShengDp`，且 `ShengDisplayStandby.cpp` 在 `sheng_dp_dpu_is_active()` 为真时跳过 DISP_CC 门控（即使此前先进入显示待机、随后进入系统深睡也未补门控），同时 `ShengExternalDisplay.cpp` 缺少 `sheng_system_sleeping` / `sheng_display_standby_wait_awake()` 守卫。
+- **5 项修复与提交（零 AI 署名、未 push；均在隔离工作树完成，未触碰 `UniXNU-sheng/` 主线）**：
+  - **`UniXNU/drivers/AppleKeyStoreState @ 546fabc`**（`UniXNU @ dcf039ef` 同步子模块指针）：实现 selector `31`（`aks_get_configuration`）与 `native_aks_encode_config()`，输出与实机 Apple Silicon macOS 逐字节对齐的 127 B DER SET（`etp=172800`、`epp=604800`、`guuid`、`mua=10`、`cf=1`、`bd=5`、`uuuid`、`gp=0`、`cpg=0`；无平台标识时降级为 73 B 纯整数回退，保持每用户句柄 `< -3 && != -6` 返回 `kIOReturnNotFound`）。
+  - **`UniXNU-sheng-feat-usbc-dp/drivers/QcomDwc3 @ 4d36e0d`**：`qcom_qmp_set_dp_mode()` 对不变的活跃 `(fourLane, reverse)` 幂等直返；4-lane DP 占满高速通道时 `XDCI_CONTROLLER_RESET()` 保持 High-Speed 模式。
+  - **`UniXNU-sheng-feat-usbc-dp @ dce295b`**：
+    - `package/ShengDpCore.h`：用纯整数 Q32.32 定点完整移植 Linux `_dp_ctrl_calc_tu()`（`clang -target arm64-apple-darwin` 实证零 `__divti3`/`__udivti3` 未定义符号），严格保证非负 TU 误差；`sheng_dp_dpu_plan_mode()` 在 `w > 2560 || pclk > 300 MHz` 时自动切双 LM 并补齐 DP widebus 右下 porch 平移；新增 `sheng_dp_sink_ready_for_display()`（`dp=3` 必须有有效 EDID+模式，且 branch 适配器要求 `sink_count > 0`）；`unixnu_dp_status` 导出 `ur=` underrun 计数。
+    - `package/ShengDp.cpp` / `ShengDp.h`：修正 `DMA5 OUT_XY = slice_left`、`CTL_LAYER_EXT..EXT3` 清零、`CTL_LAYER_EXT4(LM_4/LM_5) = 0x22`、`MERGE_3D_MUX = 0`、`INTF_CONFIG = (1<<29)|(1<<30)`、`INTF_CONFIG2 = 0x11`；新增同态 AltMode 通知快路径（含 `hpd_irq` DPCD CR/EQ 复核）、硬件重配前强制 `notifyHotplugUnlocked(false)` + `dpDpuStopLocked()`、以及 `sheng_dp_is_active()` / `sheng_dp_sleep_quiesce()` / `sheng_dp_sleep_wake()`。
+    - `package/ShengBattery.cpp`：DP AltMode 活跃期间跳过 `ChargeHostRole` 的 `qcom_ucsi_request_data_host()`（`DR_Swap`）。
+    - `package/ShengSleep.cpp` / `ShengDisplayStandby.cpp` / `ShengExternalDisplay.cpp`：`WillSleep` 阶段先同步调用 `sheng_dp_sleep_quiesce()` 再调 `sheng_display_standby_sleep_quiesce()`（并在已处于 `ASLEEP` 但因 DP 延迟门控时补做 `gateDispCcClocks`）；`WillNotSleep`/`HasPoweredOn` 在 `sheng_display_standby_wake_async()` 后调用 `sheng_dp_sleep_wake()` 异步重探重训；`ShengExternalDisplay` 全路径增加 `dispClockReady()` 守卫。
+- **主机验证（ASan/UBSan `-Wall -Wextra -Werror` 全部 PASS，Not run on hardware）**：
+  - `check-sheng-dp-host.py`：`cc` 208 项 + `c++` 208 项 + wiring 门禁 PASS（覆盖 7 组 1080p/1440p60-120-144/4K60 精确 Linux TU 数值及非负误差数学不等式、未通电 sink 门控、1440p120/144 双 LM 与 `0x044b008c` widebus 时序）。
+  - `check-display-standby-host.py`（538×2）、`check-log-formats.py`（157）、`check-battery-host.py`（16,073+25）、`check-sheng-sleep-host.py`（467+6）、`check-sleep-system-host.py`（259+wiring）、`check-charger-auth-host.py`、`check-aks-diag-export-host.py`、`QcomDwc3/tests/ucsi_host.cpp`、`py_compile build-gop-legacy-display-27.py` 全部 PASS。
+  - `UniXNU/drivers/AppleKeyStoreState/test_closed_boundary.py`：PASS（覆盖 selector `31` 无标识 73 B / 有标识 127 B、`IOMemoryDescriptor` 大缓冲、`-501` NotFound、非法参数与小缓冲拒绝）。
+- **下一步**：① 待用户接回外置盘 `/Volumes/12873` 并确认后，基于上述 4 组已提交代码 + `NativeMetal @ 01c7cea` 打包并离线验签 **`cd88dp4-16k`**，上机逐项实测这 5 项修复；② 延后专项（`@`）：USB Host 外设枚举修复（EP0 `GET_DESCRIPTOR` `0xe00002ed`）与天气 App 3D 背景云层 VFX 渲染差异。
+
 ### 0-usbc-dp-phase3-bgra-and-weather-combined-20261218. USB-C DP `cd88dp2-16k` 三阶段上机实测闭环、`WindowServer` `'b3a8'` 崩因修复（`438eafc`）与合并天气修复的 **`cd88dp3-16k`** 打包验签完成（主机与离线全绿，Not run on hardware）
 
 - **`cd88dp2-16k`（16 KiB）三阶段实机结果（HP V24 显示器，On hardware）**：
