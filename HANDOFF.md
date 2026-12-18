@@ -2,6 +2,31 @@
 
 更新于：2026-12-19
 
+### 0-clamshell-stutter-and-sel82-fixes-20261219. 合盖主屏切换卡顿与 `WindowServer` selector `82` 受保护表面防崩双修复完成（`GopFramebuffer @ 77306f6`、`ArmCpu @ f83b564`、`UniXNU @ 515bde01`、`UniXNU-sheng-feat-usbc-dp @ fb566fb`；主机全绿，Not run on hardware）
+
+- **平板 `cd88dp6-16k` 实机采样结果（On hardware）**：
+  - 确认平板已运行 `cd88dp6-16k`（`gpu-build.json` `driver_rev=075856095fb2`、`kern.unixnu_fairplay_diag` `vmm_hide=...,Weather,WeatherWidget`）；DP 拔线实机未再触发重启；带反向 PD 供电 C2DP 线稳定工作且合盖可切主屏到外接显示器。
+  - **合盖切换卡顿与外屏大量 underrun 100% 实机实锤**：
+    - 合盖瞬间内屏 `NativeLegacyDisplay` 置位 `native_legacy_panel_off = 1`；但 `CpuFreqProbe` / `GpuPowerProbe` / `ArmCpu` / `ThermalProbe` / `ShengBattery` 均未检查外接 DP 屏是否仍在工作；
+    - 实机 `kern.unixnu_cpufreq` 抓到合盖外屏态：`panel_off=1 panel_park=1 rec_mask=0x7`——**4 颗中核（`cpus 3-6`）+ 1 颗超大核（`cpu 7`）全部停泊（`busy_pm=0`、`499/595 MHz`），整套 macOS 桌面和 1440p144 外屏合成全压在 3 颗小核 A510（`cpu_busy_pm=1000,1000,1000`、系统负载 `13.04 / 12.28 / 14.29`）**；同时 `L3` 被锁死最低 `307 MHz`，`mem_bcm` DDR 带宽被钳制在 `tier=0`（`clamps=19801`，导致外屏 `kern.unixnu_dp_status` 出现 `ur=2878/2879`），`GpuPowerProbe` 同步把 GPU DCVS 压进 `panel_off` 禁 boost 模式；
+    - 实机 `WindowServer` 窗口日志（`10:41:30..31` 合盖、`10:41:52..56` 开盖）实锤：`timed out batch 751d3`/`6dd4b`、`com.apple.menubaragent` `250ms` 同步超时、以及开盖切换期间 **22+ 个进程同时触发 `0.250s` `kCGSDisplayDidReconfigure2` 超时**（把开盖切屏拉长到 `3.54 s`）。
+  - **天气核查**：实机日志确认本次 `cd88dp6-16k` 开机（`10:35` 起）尚未启动过 `Weather.app`（仅桌面 `WeatherWidget` 因 CoreLocation 无定位报 `noLocationData`，待用户实测 `Weather.app` 并反馈具体现象）。
+- **修复 1：`WindowServer` selector `82`（`IOMobileFramebufferGetProtectionOptions`）受保护 `IOSurface` 防崩（主机全绿，Not run on hardware）**：
+  - **查重（查过，没有）**：检查 `UniXNU` / `NativeMetal` git 历史与 `gh search prs --owner UniXNU "protection OR GetProtectionOptions OR AppleTV OR DolbyVision"`，上游尚无此修复。
+  - **指令级实锤（反汇编 `26C5035r` `IOMobileGraphicsFamily`）**：`IOMobileFramebufferUserClient::s_get_protection_options`（selector `82` / `0x52`）→ `IOMobileFramebufferLegacy::get_protection_options(uint64_t *)`（slot `301`，div `0xd85a`）→ `get_protection_options_gated` → 唯一调用 **`IOMobileFramebuffer::protection_bits()`（macOS `26C5035r` slot `367` / iPadOS `24A446` slot `263`，div `0x3ede`）**，其基类实现为硬编码 `mov w0, #0x7; ret`。
+  - **改动**：
+    - `UniXNU/drivers/GopFramebuffer @ 77306f6`（`NativeLegacyDisplay.cpp`）：在 `NATIVE_LEGACY_PROTECTION_BITS` 守卫下覆写 `uint64_t protectionBits() override { return 0; }`（不影响未更新 JSON 的其它板仓）；
+    - `UniXNU-sheng-feat-usbc-dp @ fb566fb`：`legacy-display-26C5035r.json`（slot `367`）与 `legacy-display-24A446.json`（slot `263`）注册 `protectionBits`（保持精确 ptrauth 签名 `0x3ede`），`build-gop-legacy-display-27.py` 导出 `#define NATIVE_LEGACY_PROTECTION_BITS 1`，`gen-board-abi.py` 加入 `LEGACY_PROTOTYPES`，`ShengExternalDisplay.cpp` 同步覆写 `uint64_t protectionBits() override { return 0; }`。
+- **修复 2：合盖外屏态算力/带宽/GPU 保持在线（消除合盖切屏卡顿与外屏 underrun；主机全绿，Not run on hardware）**：
+  - `ShengDpCore.h` 新增纯逻辑可测函数 `sheng_ext_display_active_word(connected, powered_on, blanked)` 与 `sheng_all_displays_off(internal_panel_off, ext_display_active)`；
+  - `ShengExternalDisplay.cpp` 导出原子符号 `native_external_display_active`（仅在 `connected && poweredOn && !blanked` 时为 `1`；插拔、`stop`/`free`、`setPowerState(0/1)` 及真正空白帧 `native_legacy_blank_state` 均实时维护，保证双屏空闲息屏时仍正常回落 `0` 省电）；
+  - `CpuFreqProbe.cpp`、`GpuPowerProbe.cpp`、`ThermalProbe.cpp`、`ShengBattery.cpp`（`UniXNU-sheng-feat-usbc-dp @ fb566fb`）及 `ArmCpu.cpp`（`ArmCpu @ f83b564`、`UniXNU @ 515bde01`）在判定整机屏灭节能前检查 `!native_external_display_active`；仅内屏硬件（`TouchProbe`/`KeyboardProbe`/`AppleARMBacklight`/`ShengDisplayStandby`）保持只看 `native_legacy_panel_off`。
+- **主机验证（ASan/UBSan `-Wall -Wextra -Werror` 全部 PASS，Not run on hardware）**：
+  - `GopFramebuffer`：`check-color-matrix.py`、`check-console-handoff.py`、`check-dpu-layers.py`（121）、`check-scaled-swap.py` 全部 PASS（注：`check-fence-wait.py` 为既有上游 E1 结构滞后，与本次无关）；
+  - `ArmCpu`：`check-mmio-access.py`、`check-psci-idle-host.py`（263×2）、`check-sleep-host.py`（1053）全部 PASS；
+  - `UniXNU-sheng-feat-usbc-dp`：`check-sheng-dp-host.py`（`cc` 220 + `c++` 220 + `protectionBits` `0x3ede` + clamshell wiring）、`check-cpufreq-snapshot-host.py`（全 29 组含新增 clamshell `panel_off=0 / rec_mask=0xff` 55 项检查）、`check-gpu-power-host.py`（470）、`check-gpu-dcvs-policy-host.py`、`check-battery-host.py`（16,073+25）、`check-display-standby-host.py`（538×2）、`check-log-formats.py`（157）、`check-sheng-sleep-host.py`（467+6）、`check-thermal-level-host.py`、`check-thermal-policy-host.py`、`py_compile` 及双 JSON 全部 211 槽位 ptrauth `discriminator` 校验全部 PASS。
+- **下一步**：① 确认用户反馈的天气渲染具体现象（`cd88dp6-16k` 上是否已打开 `Weather.app` 验证 3D 云层，或有其他渲染异常）；② 用户接回外置盘 `/Volumes/12873` 后，基于 `UniXNU @ 515bde01` + `UniXNU-sheng-feat-usbc-dp @ fb566fb` + `NativeMetal` 构建并打包 **`cd88dp7-16k`**（仅需重编内核，用户态 `gpuaddon` 如无新 `NativeMetal` 改动可直接复用）。
+
 ### 0-appletv-diag-and-clamshell-live-20261219. 带供电 C2DP 与合盖切主屏实机通过（On hardware）；Apple TV 双根因诊断闭环与后续 TODO 落盘
 
 - **带供电 C2DP 线 & 合盖主屏切换实机结果（On hardware）**：
