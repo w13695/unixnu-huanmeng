@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-18T03:09:52+00:00",
+  "generated_at": "2026-12-18T05:03:12+00:00",
   "untracked_policy": {
     "ignored_patterns": [
       "**/__pycache__/**",
@@ -14,10 +14,11 @@
   "workspace": {
     "path": ".",
     "branch": "main",
-    "commit": "cdc5868ead39859c51f9e5eed4dc1da4a3256787",
-    "inputs_sha256": "bc25314c3bf901de1216264c33a79fea3dcf531991f87e5dc5543417dae87e16",
-    "tracked_worktree_dirty": false,
-    "untracked_files": []
+    "commit": "15a8781afd306a05e67ae062a29ed455f6fb2421",
+    "inputs_sha256": "f00022580bad0dafa9d5930cb25ea611b44bd16623f0984970132f26095ddc44",
+    "tracked_worktree_dirty": true,
+    "untracked_files": [],
+    "tracked_diff_sha256": "0eebadf7d3837658e6e518c23f595323de69a690c7dfa98b95b6ca232a65154d"
   },
   "target_device": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB DRAM)",
   "target_os": "macOS 27.3 (profile macos-27.3-26C5035r)",
@@ -27,7 +28,7 @@
       "description": "XNU / macOS build tree",
       "repository_root": "UniXNU",
       "branch": "main",
-      "commit": "87b2f37f56cfc90180720b190779356b7b597926",
+      "commit": "27810fc4acc0b5b4b8db2536736797b7b45862d8",
       "tracked_worktree_dirty": false,
       "untracked_files": []
     },

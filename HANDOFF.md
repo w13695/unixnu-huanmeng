@@ -2,6 +2,26 @@
 
 更新时间：2026-12-18
 
+### 0-16k-dyld-revalidation-fix-20261218. 16 KiB 启动 `fsck posix_spawn: 85` 根因闭环修复与 `cd88cg25-16k` 构建打包完成（主机与离线二进制审计全过，Not run on hardware）
+
+- **上机诊断实证（`cd88cg24-16k` + `UEFI-sheng-test.img @ 8bc44772`，On hardware）**：
+  - 经用户授权单次 `fastboot boot UEFI-sheng-test.img`（未动 `boot_a`，`slot-retry-count:a = 7`）配 `-v vc-text=1 exec-log=1 cs_debug=1` 抓屏，`launchd[1]` 已在 16K 页表下完成 `dyld shared region` 映射并进入 `Darwin Bootstrapper`，但在启动第一个任务 `/sbin/fsck`（PID 2）时打印决定性错误：
+    - `CODE SIGNING: cs_validate_page: mobj 0x0 off 0x120000 size 0x4000: actual [0x2a8deb57 0x97c438f3 0xb5d4b39b 0xf51cf299 0xfdf3f857] != expected [0x6c3fefd7 0xdce38fec 0xd4d6a59d 0x8e2928b4 0x875ae807]`
+    - `dyld[2]: invalid initial page at offset 1179648 validated:1 tainted:1 csflags:0x24014011` → `fsck - posix_spawn(): 85: Bad executable (or shared library)`。
+- **字节级根因闭环与查重**：
+  - 挂载 `141-22233-021.dmg` 核算 `/usr/lib/dyld[0x120000:0x124000]`：原始 16 KiB SHA-256 前 5 个小端 32-bit 词严格等于屏幕 `expected`；该页 `+0x2574`（文件偏移 `0x122574`）处恰好命中 `timebase-user-scaled-read.patch` 的 `ml_timebase_user_fixup()` 10 词 ARM64 `mach_absolute_time` 序列（因 `PE_builtin_boot_args` 开 `timebase-user=1` 且 `unixnu.toml` 设 `timebase-hz=24000000` 为 5/4 缩放）；对其原地改写 3 词后的 SHA-256 前 5 词严格等于屏幕 `actual`。
+  - 机制：PID 1 首次缺页执行 `/usr/lib/dyld` 后，`vm_fault.c` 原地改写驻留页 `0x120000`；PID 2 `load_dylinker("/usr/lib/dyld")` 从 UBC 读出该驻留 16 KiB 页并调用 `cs_validate_range(vp, NULL, 0x120000, ...)` 重算签名，而 `cshash-signed-text-revalidation.patch`（`cs_text_fixup_hash`）与 `cshash-compressed-text-revalidation.patch`（`cs_text_fixup_signed_copy`）未还原 `ml_timebase_user_fixup()` 改写，且 `cs_validate_hash` 在 `pager == NULL` 时传入空 `vnode`。4K 模式下初始加载页未覆盖 `+0x2574` 且有哈希缓存、`caihong` 用 1:1 `timebase-hz=19200000`，故均未踩中。
+  - **查重（查过，没有）**：核查上游 `UniXNU/UniXNU`（含刚合入的 PR #381）、`UniXNU/UniXNU-sheng`（含 PR #201）、`CrossDarwin/*`、`rponeawa/*`，上游虽已将 `sheng` macOS 27.3 切至默认 16K 且保持 `timebase-user=1` + `timebase-hz=24000000`，但尚未修复该两处补丁。
+- **修复与主机验证（`UniXNU @ 27810fc4`）**：
+  - 新增 `UniXNU/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/cshash-timebase-fixup-revalidation.patch`（接入 `series` 第 64 行）：在 `ml_timebase_user_scaled()` 启用时，于 `cs_text_fixup_hash()`（256 B 栈滑窗零堆分配、跨窗安全）和 `cs_text_fixup_signed_copy()`（`decmpfs` `VNOP_VERIFY`）中按页内 4 B 对齐精确还原 `ml_timebase_user_fixup()` 的 3 词改写而不改动驻留页；同时在 `cs_validate_hash()` 的 `pager == NULL` 分支回退至 `blob->csb_vnode` 并修补 `cs_text_fixup_hash()` 第二循环对空 `vp` 的防解引用保护。保留 `timebase-user=1` 用户态无陷入计时。
+  - 扩展 `UniXNU/tests/codesign/{text_fixup_probe.h,test_text_fixup.py}`：覆盖 4K (`PAGE_SHIFT=12`) 与原生 16K (`PAGE_SHIFT=14, XNU_NATIVE_CS_HASH_CACHE=0`)、`pager == NULL`、256 B 滑窗边界跨缝、跨页拒绝、`timebase-user=0` 拒绝、单 bit 篡改拒绝与 `decmpfs` 压缩校验；在 `-Wall -Wextra -Werror -fsanitize=undefined` 下 **11/11 PASS**，且对真实 `/usr/lib/dyld[0x120000:0x124000]` 字节 A/B 实测未打补丁 `0` / 打补丁 `1`。
+- **干净 16K 镜像 `cd88cg25-16k` 重编与离线审计（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像干净卸载）**：
+  - **16K 内核 `kernel.macho`**（预链接 `fcc9ce04...`，只读备份 `kernel.macho.cd88cg25-16k-fcc9ce04`；payload 封装 `83675777ded5...`）：188/188 补丁 0-fuzz；`check-kernel-archive-flags.py` OK；段余量 **`__TEXT +7,072 B` / `__DATA +18,216 B`**；反汇编确认 `_cs_text_fixup_hash` 与 `_cs_text_fixup_signed_copy` 均调用 `_ml_timebase_user_scaled`、`gpuRestart()` 含 `0` 处 `gGpuHfiReady` 引用、`has page=%uK tcr=True`、`has cs-lazy=1=False`。
+  - **用户态 `NGPUADD2` 与 TrustCache**：`kernel.macho.gpuaddon`（`38,482,200 B`，449 项，SHA-256 `14185f10...`）内 **23/23 Mach-O 全部 `codesign --verify --strict` 通过、100% `Page size=16384`、23/23 CDHash 命中 `kernel.macho.trustcache`（`missing_tc=0`，含 `NativeAdrenoMetal` `9c18cccb2a014255f12b19959c4dd334e7bbdc29`）、CoreFP 6/6 `.so`**。
+  - **RAM 启动镜像（备档，各 `210,919,424 B`，参数 `952 B <= 1000 B`）**：`boot-v4-payload.bigwin-cd88cg25-16k-diag-12g.img`（`aefcc08f...`）与 `boot-v4-payload.bigwin-cd88cg25-16k-acd-12g.img`（`d9334671...`）。
+  - **外置盘双系统更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg25-16k/`（`SHA256SUMS.txt` **15/15 OK**；含 `1-Update-MacOS-Payloads-cd88cg25-16k.bat` 及既有 `2`–`5` 辅助脚本；`cd88cg24-16k` 15/15 OK 完整保留未改）。
+- **下一步（待用户操作与授权）**：① 在 Windows 11 插外置盘运行 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg25-16k/1-Update-MacOS-Payloads-cd88cg25-16k.bat`（按需保留或用 `4-Restore-PreDiag-Args.bat` 还原 verbose 诊断参数，保持 `vm_compression_limit=163840`）；② 进 fastboot 后经用户当次同意，单次 `fastboot boot UEFI-sheng-test.img`（或 `UEFI-sheng.img @ 8bc44772`）进 16K 桌面并 SSH 核验 `sysctl hw.pagesize`、`BootLog` `[mem] page=16K`、`NativeMetal` 与后续天气控制组复测。
+
 ### 0-audit-remediation-20261218. 审计核实、分层修复与干净 16K 镜像 `cd88cg24-16k` 重编完成（主机与离线二进制审计全过，Not run on hardware）
 
 - **P0 — 回退 `UniXNU-sheng c5090d0` 的 `gGpuHfiReady` 永久阻断回归（已修复）**：
