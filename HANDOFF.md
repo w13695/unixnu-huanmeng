@@ -23,8 +23,12 @@
   - **RAM 启动镜像（各 `210,919,424 B`，参数 `952 B <= 1000 B`，`vm_compression_limit=163840`，均嵌入 32 MiB 16K `uefi-sheng`）**：
     - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg24-16k-diag-12g.img`（`gpu-acd=0 gpu-ifpc=0`，SHA-256 `6e7f94b31857060b120ca32b6ae02e855cacd5c1f4148227df39e58d99607d04`）
     - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg24-16k-acd-12g.img`（`gpu-acd=1 gpu-ifpc=1`，SHA-256 `c05c446bba2521efe3a47bc05d2217e7e22fe760a3ba69801e9a472471c773b3`）
-  - **外置盘更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg24-16k/`（`SHA256SUMS.txt` **13/13 OK**；既有 `cd88cg22` 12/12 OK 与 `cd88cg23-16k` 13/13 OK 均完整保留未改）。
-  - **下一步（待用户当次同意上机）**：首选免刷 `boot_a` 的 RAM 启动 `boot-v4-payload.bigwin-cd88cg24-16k-diag-12g.img` 验证 16K 内核、软复位路径与天气控制组；走双系统菜单前须另行授权推送 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 构建并更新 32 MiB 16K `UEFI-sheng.img`。
+  - **16K 双系统 `UEFI-sheng`（`../sharkywoa-sheng-adaptive/UEFI-sheng` `feat/macos-win11-dualboot @ 8bc44772`，经用户授权推 fork，CI Run `50213937671` `4m3s` 绿灯，同时兼容 4K 与 16K 内核，Not run on hardware）**：
+    - 静默日常版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-8bc44772/uefi-sheng-artifacts/out_uefi/UEFI-sheng.img`（`1,085,440 B`，SHA-256 `acc9e8945ab9d453265902c3407f59de1cd2c324220e036aec6956bb33de39f1`，Android bootimg v4）；
+    - 诊断日志版：`../sharkywoa-sheng-adaptive/builds/dualboot-macos-win11-8bc44772/uefi-sheng-artifacts/out_uefi/UEFI-sheng-test.img`（`1,093,632 B`，SHA-256 `070538e24c3ffe4c649432ac211e5b903e486e17cf1e22d6667ebf5e540650a2`，Android bootimg v4）；
+    - 离线 gzip + LZMA FV 解包实证两份镜像均同时包含 `8bc44772`（`4 KiB %a, 16 KiB %a` 32 MiB/16K `DarwinBoot`）、`64e3bc7`（`outside-fdt-reclaim=0` / `darwinboot-memory-outside-kept`）与 `819961e`/`2ef552a`（`\EFI\SharkyWoA\wn8030_mcu.bin` / `NANO IC`）。
+  - **外置盘双系统更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg24-16k/`（`SHA256SUMS.txt` **13/13 OK**；既有 `cd88cg22` 12/12 OK 与 `cd88cg23-16k` 13/13 OK 均完整保留未改）。
+  - **标准上机验证流程（本机双系统规范，不再推荐 201 MiB `boot-v4-payload`）**：① 在 Windows 11 插外置盘运行 `/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg24-16k/1-Update-MacOS-Payloads-cd88cg24-16k.bat` 与 `2-Set-P0-Diag-Args.bat`（同步 `winesp:\EFI\UniXNU\Payloads\` 并将 `vm_compression_limit` 切为 `163840`）；② 进 fastboot 后经用户当次同意，先用 `fastboot boot` 临时单次测试 **~1 MiB `UEFI-sheng.img`（`8bc44772`）** 验证 Windows 11 + macOS 27.3 16K（`sysctl hw.pagesize == 16384`、`[mem] page=16K tcr=...`）及天气控制组，确认无误后再考虑刷入 `boot_a`。
 
 ### 0-perf-ab-harness-20261218. 真实设备 A/B 执行骨架已落地（主机验证通过，Not run on hardware）
 
@@ -34,7 +38,7 @@
 - **两阶段负载**：短测仍使用现有 3-run、交错 A/B 和 FPS/P99 门槛。组合持续阶段默认 A、B 各 3 次，每次至少 18 分钟，要求输入功率或外部功率计。新增 `--continuous-seconds` + `--continuous-command`，以非 benchmark 游戏进程执行调用方提供的固定路线命令，并从 `P1DISP01` 计算连续显示帧时间。没有路线命令不会把重复 benchmark 当作连续负载，矩阵在主机侧停止。
 - **验证**：`zsh -n` 两个 CP2077 shell 脚本通过，Python 编译检查通过，完整 `TMPDIR=/private/tmp python3 -I -B -m unittest discover -s scripts/tests -v` 为 **72/72 OK**。未执行 fastboot、SSH 平板连接、镜像构建或真实设备测试，性能收益仍未证明。
 
-目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），用 `fastboot boot` 启动，逐项修到能日常用。
+目标：用 UniXNU 给小米平板 6S Pro（代号 `sheng`，SM8550，**本机 12 GiB 内存**）构建 macOS 27.3（profile `macos-27.3-26C5035r`），通过双系统 **~1 MiB `UEFI-sheng.img`（`boot_a` 或临时单次 `fastboot boot UEFI-sheng.img`）+ `winesp:\EFI\UniXNU\Payloads\`** 启动，逐项修到能日常用。（注：单系统阶段的 201 MiB `boot-v4-payload.bigwin-*` 不再作为本双系统平板的默认上机启动选项。）
 
 > **并行设备 OPD2513 / iceland（2026-12-05）**：一加平板 3 Pro 的 Phase 0 只读复验已写入 [`docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md`](docs/superpowers/plans/2026-12-05-opd2513-iceland-macos-prep-plan.md) 第 6 节。版本仍是 `16.0.9.403`，自动 OTA 关着，Bootloader 仍锁，平板零写入。卡在系统里没有登录中的一加账号，官方深度测试资格还没拿到。不要把 `sheng` 的镜像或 `fastboot boot` 用到这台平板上。
 
@@ -69,7 +73,7 @@
     - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg23-16k-acd-12g.img`（SHA-256 `69f348b0...`）
   - **外置盘更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg23-16k/`（`SHA256SUMS.txt` **13/13 OK**，含 `README-16K-DUALBOOT.txt` 与更新后的 `.bat` 脚本；原 `macos-27-stage-cd88cg22/` 复验 12/12 OK 未改动）。
 - **⚠ `cd88cg23-16k` 回归警示（2026-12-18 复核）**：构建 `cd88cg23-16k` 时工作树存在未提交的 `gGpuHfiReady` 门控（后提交为 `c5090d0` 并已于 `72d2118` 回退），导致 `cd88cg23-16k` 镜像内的 `gpuRestart()` 永久走 fail-closed。验证 16K 下 GPU 软复位恢复前，须接回 `/Volumes/12873` 基于 `UniXNU-sheng @ 84eaf66` 重编 **`cd88cg24-16k`**；旧 4K `cd88cg22` 使用 `2a1751e` 内核，未受该回归影响。
-- **下一步（待用户授权上机）**：先接回 `/Volumes/12873` 重编干净的 `cd88cg24-16k`（或先用不含该回归的 4K `cd88cg22` 验证天气）；经用户当次同意后用 RAM 启动镜像实机首测 `page=16K` / `NativeMetal` / Data 挂载与全外设；若后续要经双系统菜单启动 16K，须先从 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 重编并更新双系统 `boot_a` `UEFI-sheng.img` 并将 `unixnu.toml` 中 `vm_compression_limit` 改为 `163840`。
+- **下一步（待用户授权上机）**：以最新干净构建 `cd88cg24-16k` + 双系统 ~1 MiB `UEFI-sheng.img`（`8bc44772`，见最上方 `0-audit-remediation-20261218`）走 `winesp:\EFI\UniXNU\Payloads\` 标准双系统流程上机验证。
 
 ### 0-usbc-dp-external-display-20261217. 原生 USB-C DisplayPort 外接扩展屏 3 阶段全量实现并完成主机与 `arm64e` PAC vtable 验测（Not run on hardware，全部隔离 worktree 本地提交未推送，2026-12-17）
 
