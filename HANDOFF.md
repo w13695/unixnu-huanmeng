@@ -2,7 +2,7 @@
 
 更新时间：2026-12-18
 
-### 0-audit-remediation-20261218. 审计核实与分层修复落地（主机验证通过，Not run on hardware，待接回 `/Volumes/12873` 重编 `cd88cg24-16k`）
+### 0-audit-remediation-20261218. 审计核实、分层修复与干净 16K 镜像 `cd88cg24-16k` 重编完成（主机与离线二进制审计全过，Not run on hardware）
 
 - **P0 — 回退 `UniXNU-sheng c5090d0` 的 `gGpuHfiReady` 永久阻断回归（已修复）**：
   - 核实 `package/GpuPowerProbe.cpp` 在 `gpuOn()` 首次上电后将 `gGpuHfiReady` 永久置 `1` 且全仓无清零路径，导致 `c5090d0` 把它纳入 `liveGmuBlocksSwReset` 后，即使 `gpu-ifpc=0 gpu-acd=0` 也会永久走 `SHENG_GPU_RESTART_FAIL_CLOSED_GMU`、彻底阻断原先 12-02 实证成功的 `RBBM_SW_RESET_CMD` 软复位恢复路径（且 `cd88cg23-16k` 构建时该未提交改动已在磁盘上，**因此 `cd88cg23-16k` 镜像含有该回归**；旧 4K `cd88cg22` 使用 `2a1751e` 内核，不受影响）。
@@ -16,7 +16,15 @@
 - **P3 — `NativeMetal` 证据边界校准与单测复验**：
   - 区分 **`b1ac346`**（对应实机探针 `t3_tier2_oob_slot` 100% 复现的 `NMV2Texture::gpuHandle` 返回 48-bit VA 误用修复 + `air-to-nir` v39 64-bit 槽位钳位，待实机复测）与 **`5c460ad`**（AIR `v117` 原子 `COHERENT|VOLATILE`、`<16×16` 禁 LRZ、ArgBuf CPU 同步等防御性加固，未经天气实机 A/B 证明因果，不标为已证明修复）；天气整机冻结问题保持 **未解决**。
   - 在可写临时目录复测全量 `scripts/tests/` 全部通过（0 error / 0 fail；此前审计中的 19 项 error 系受限环境 `/tmp` 不可写所致）。
-- **待续步骤**：外置构建盘 `/Volumes/12873` 当前未接入本机；接回后立即基于 `UniXNU-sheng @ 84eaf66` + `NativeMetal @ 5c460ad` + `UniXNU @ 87b2f37f` 重编干净的 16K 镜像 **`cd88cg24-16k`**（不含 `gGpuHfiReady` 回归）并完成离线二进制审计。
+- **干净 16K 镜像 `cd88cg24-16k` 重编与深度离线二进制审计（全部 PASS，Not run on hardware；`/Volumes/UniXNUBuild` 已 `diskutil verifyVolume` 退出码 `0` 并与 OS 映像干净卸载）**：
+  - **基线源码**：`UniXNU @ 87b2f37f` + `UniXNU-sheng @ 84eaf66`（含 `72d2118` 回退 `gGpuHfiReady`）+ `NativeMetal @ 5c460ad`（含 `b1ac346` + `d179ab2` + `5c460ad`）+ `Adreno740 @ f98fc68` + 32 MiB 16K `boot-bigwin-cd88cg23-16k-uefi-12g.img`（内嵌 UEFI 内核 `32210812...`）。
+  - **16K 内核 `kernel.macho`（`143,917,056 B`，预链接 `c7ec40ef...`，封装 `ccf58c61...`，已只读备份 `kernel.macho.cd88cg24-16k-c7ec40ef`）**：`check-kernel-archive-flags.py` OK、段余量 **`__TEXT +7,120 B` / `__DATA +18,216 B`**；反汇编 `GpuPowerProbe.o` 的 `gpuRestart()` 实证 **`0` 处 `gGpuHfiReady` 引用**；反汇编 `start.s` 实证 `TCR_EL1_BOOT = 0x000800326519a511`（`TG0=2`/`TG1=1`/`T0SZ=17`/`T1SZ=25`）、32 MiB `#0x2000000` 步进与 `TTBR1 + 0x4000`；`page=%uK tcr=` 存在，`cs-lazy=1` 及 4K CS 哈希缓存符号不存在。
+  - **用户态 `NGPUADD2` 与 TrustCache**：`kernel.macho.gpuaddon`（`38,482,200 B`，449 项，SHA-256 `14185f10...`）内 **23/23 Mach-O 全部 `codesign --verify --strict` 通过、100% `Page size=16384`、23/23 CDHash 命中 `kernel.macho.trustcache`（`missing_tc=0`，含 `NativeAdrenoMetal` `9c18cccb2a014255f12b19959c4dd334e7bbdc29`）**；`NativeAdrenoMetal` 二进制实证同时包含 `air-to-nir-v117-` 与 `t2clamp`；打包 **6/6** CoreFP `.so`；`kernel.macho.adt` 实证 `0x240000000` / `0x8c0000000` / `0xd0000000+0x14000`。
+  - **RAM 启动镜像（各 `210,919,424 B`，参数 `952 B <= 1000 B`，`vm_compression_limit=163840`，均嵌入 32 MiB 16K `uefi-sheng`）**：
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg24-16k-diag-12g.img`（`gpu-acd=0 gpu-ifpc=0`，SHA-256 `6e7f94b31857060b120ca32b6ae02e855cacd5c1f4148227df39e58d99607d04`）
+    - `UniXNU/out/flash/boot-v4-payload.bigwin-cd88cg24-16k-acd-12g.img`（`gpu-acd=1 gpu-ifpc=1`，SHA-256 `c05c446bba2521efe3a47bc05d2217e7e22fe760a3ba69801e9a472471c773b3`）
+  - **外置盘更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-cd88cg24-16k/`（`SHA256SUMS.txt` **13/13 OK**；既有 `cd88cg22` 12/12 OK 与 `cd88cg23-16k` 13/13 OK 均完整保留未改）。
+  - **下一步（待用户当次同意上机）**：首选免刷 `boot_a` 的 RAM 启动 `boot-v4-payload.bigwin-cd88cg24-16k-diag-12g.img` 验证 16K 内核、软复位路径与天气控制组；走双系统菜单前须另行授权推送 `../sharkywoa-sheng-adaptive/UEFI-sheng @ 8bc44772` 构建并更新 32 MiB 16K `UEFI-sheng.img`。
 
 ### 0-perf-ab-harness-20261218. 真实设备 A/B 执行骨架已落地（主机验证通过，Not run on hardware）
 
