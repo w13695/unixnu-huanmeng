@@ -4,7 +4,7 @@
 
 ### 0-upstream-sync-worktree-20261219. 上游跟踪与本地特性保留同步树已建立
 
-- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `6288b27`。
+- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `74a5094`。
 - revision matrix：[`docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md`](docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md)；多仓快照：[`manifest/upstream-sync-20261219.json`](manifest/upstream-sync-20261219.json)；range-diff 汇总：`reports/upstream-sync-20261219/range-diff-summary.md`。
 - 已用只读远端校验并更新 tracking refs：`UniXNU @ 0f59c670`、`UniXNU-sheng @ 969ce47b`、`NativeMetal @ bb5a94e`、`uefi-sheng @ 39e7a6e`。没有执行 `pull`、`merge`、`rebase`、`reset` 或 `clean`。
 - Wave 1A/1B/1C 已按依赖链在四个组件同步 worktree 中复核。等价上游 patch 只保留一次，未重复 cherry-pick。原始工作树的 dirty policy、dirty 子模块和未跟踪生成物未改动。
