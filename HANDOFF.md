@@ -31,10 +31,16 @@
   - `check-sheng-dp-host.py`：`cc/c++: 220 checks` PASS
   - `check-wifi-link-host.py`：PASS
   - 未运行：`check-bluetooth-board.py`（依赖外置盘构建树 `IOPlatformExpert.cpo.json`）；`check-touch-host.py`（脚本按相对路径查找 `UniXNU-sheng/drivers/QcomGeniSpi`，实际在 `UniXNU/drivers/QcomGeniSpi`）。
-- **DP 实机只读排查（当前平板所跑旧镜像 `latest-upstream-dp-12g`）**：
-  - 读到 `kern.unixnu_dp_status: dp en=1(lvl=3) stage=2 alt=1(62) active=0 lanes=0 rev=0 hpd=0 pin=0 mux=0 svid=0xff01`；`ShengExternalDisplay` 已注册匹配，`AppleDisplay=0`；随后第二次只读 SSH（`log show` / `ioreg -r -c ShengExternalDisplay`）超时（平板疑似进入睡眠）。
-  - 解释：`alt=1(62)` 与 `svid=0xff01` 说明 PMIC GLINK owner `32780` 消息已进入 `sheng_dp_altmode_receive()`，但最新解码事件 `mux=0, pin=0, hpd=0` 导致 `sheng_dp_altmode_is_dp_active()` 返回 `0` 停留在 `stage=2`（当前运行镜像同时仍存在 `sheng_display_standby_wait_awake` `void`/`bool` ABI 不匹配与 4 条 GLINK intent 限制）。待平板保持唤醒且插着 DP 线时再做一次只读日志采样核实。
-- **构建就绪度与下一步**：外置盘 `/Volumes/12873` 与 `/Volumes/UniXNUBuild` 当前未挂载（`/Volumes/` 仅 `Macintosh HD`），暂未执行 12 GiB 重构构建；硬件状态 `Not run on hardware`。接回外置盘后执行 `--os macos-27` 12 GiB 构建与 `SHA256SUMS.txt` 校验，再经用户当次同意上机做睡醒/蓝牙/暗屏防打断/DP A/B 验证。
+- **DP 实机只读排查已实锤根因（当前平板所跑旧镜像 `latest-upstream-dp-12g` @ `7beb755`）**：
+  - 实机确认：`hw.pagesize: 16384`、`vm.pagesize: 16384`；`kern.bootargs` 含 `dp=3 gpu-acd=0 gpu-ifpc=0 disp-standby=3 dpu-scanout=2 dpu-vblank=1`（无 `dpu-ubwc=2`，`hw.unixnu_dpu_ubwc_scanout: 0`）。
+  - `kern.unixnu_dp_status`：`dp en=1(lvl=3) stage=2 alt=1(62) active=0 lanes=0 rev=0 hpd=0 pin=0 mux=0 svid=0xff01`、`aux ok=3196 err=7`、`rate=270000 lanes=4 m/n=2417/27000 mvid=0x7295`、`ext conn=0 val=0/1(r1) flip=0/0 vsync=0 hp=88`。
+  - `/usr/bin/log`（`07:45:19..07:46:25`）直接抓到完整死循环链：
+    - `sheng dp: phase1 lanes=4 rev=1/0 dpcd=1(r12/540000/4ln) edid=1(F27G67Q Pro 3 modes)`
+    - `sheng dp: trained 270000/4ln`（及 `540000/4ln`）`map=e4 mode=2560x1440@60 tpg=0 rdy=0(0)`
+    - **`sheng ext: skip plug while display clocks sleeping`**
+    - `sheng ext: unplug` → `WindowServer: Display 2 hot plug 0 ("out")`（约每 223 ms 重复一次，零 `"hot plug 1"`）。
+  - 根因：旧镜像 `7beb755` 的 `sheng_display_standby_wait_awake()` 返回 `void`，被 `ShengExternalDisplay.cpp:837` `dispClockReady()` 按 `bool` 调用读取了错误的 `w0=0`，导致亮屏时也跳过 `sheng_dp_dpu_start()` 和 `native_legacy_hotplug_notify(this, 1)`，而 `ShengDp.cpp:1290` 已提前置位 `hotplugReported=true` 且 `dpuActive=false`，触发每 223 ms 拆链重训热插拔风暴。**`f10a096` 已在 `UniXNU-sheng/main` 将其改为返回 `bool`（`gStandbyWaitNeeded == 0` 时直接返回 `true`）**。
+- **构建就绪度与下一步**：外置盘 `/Volumes/12873` 与 `/Volumes/UniXNUBuild`（已通过 `hdiutil attach` 挂载 `UniXNU-build.sparsebundle`）均已就绪；硬件状态 `Not run on hardware`（新提交 `436fec7`..`4263a9c` 尚未构建上机）。待用户确认后即可基于 `UniXNU-sheng/main`（`4263a9c`）执行 `--os macos-27` 12 GiB 构建、运行 `check-bluetooth-board.py` 与 `SHA256SUMS.txt` 校验。
 
 ### 0-latest-upstream-dp-12g-20261219. `codex/latest-upstream-20261219` 追齐主线 + 5 项本地功能补回 + 12 GiB 构建与打包（`Not run on hardware`）
 
