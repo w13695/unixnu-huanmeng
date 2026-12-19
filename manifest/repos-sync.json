@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "synced_at": "2026-12-10",
+  "synced_at": "2026-12-19",
   "sync_branch": "huanmeng/main",
   "target_device": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB DRAM)",
   "target_os": "macOS 27.3 (profile macos-27.3-26C5035r)",
-  "latest_milestone": "cd88bt-hazardsp-uche-on (19.06 Avg FPS) / cd88bu-emptyelide-fastsub-on (host-verified)",
+  "latest_milestone": "cd88dp6-16k (native 16 KiB CPU / 4 KiB GPU hybrid pages, USB-C DP Alt-Mode external display, Weather VFX clouds, CoreImage HDR >255B DAGs)",
   "workspace_repo": "https://github.com/zus12873/unixnu-huanmeng.git",
   "repositories": [
     {
@@ -15,9 +15,9 @@
       "fork_url": "https://github.com/zus12873/UniXNU.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "77b6ba9f91412f4956ebbbb089c567cbd88dbff8",
-      "ahead_of_upstream": 119,
-      "summary": "Core UniXNU build system, macOS 27.3 profile, NativeMetal default backend, AirDrop pairing & AirPlay defaults (PR #354), AppleTopCaseDriverV2 prelink (PR #355), ordered session restorer (PR #352), Music.app Widevine (PR #334) + native FairPlay KSM fallback, >8 GiB VM compressor/swap scaling, locationd deadlock fix, and Adreno740 bump"
+      "commit": "716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa",
+      "ahead_of_upstream": 158,
+      "summary": "Core UniXNU build system, macOS 27.3 16 KiB/4 KiB hybrid profile, 16K dyld/fsck CS revalidation fix (PR #398), /Library/Apple materialization + trackpad gesture self-heal + MusicBridge trun data_offset (PR #399), AirDrop/AirPlay defaults (PR #354), and Music.app Widevine bridge (PR #334)"
     },
     {
       "path": "UniXNU-sheng",
@@ -27,9 +27,9 @@
       "fork_url": "https://github.com/zus12873/UniXNU-sheng.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "25d8b33d33b6cc6dc2d2e89f2f6f9289558c9116",
-      "ahead_of_upstream": 247,
-      "summary": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB) board package: SM8550 GPU LLCC + DCVS decoupling + anti-LMh VDD_APC1 soft cap + thermal charging bypass, awdl0/AirDrop & WCN7850 datapath optimizations (PR #178), native Apple MTCompactV7 multitouch trackpad (PR #179), battery AC/smart_chg bypass (PR #174), ACK thermal & Prime X3 scheduling (PR #171/#177), platform sleep, audio & peripherals"
+      "commit": "367aba21016358c0ad2ce2d08fef32a514ab0136",
+      "ahead_of_upstream": 342,
+      "summary": "Xiaomi Pad 6S Pro (sheng, SM8550, 12 GiB) cd88dp6-16k board package: native USB-C DP Alt-Mode & DPU 9.0 external display (PR #222), Weather/WeatherWidget vmm-hide + AppPredictionClient + panel wake hardening + PSCI 0x40000004 default + GPU GX MMIO/IRQ guards (PR #224), MTCompactV7 trackpad (PR #179), battery smart_chg bypass (PR #174), and 12 GiB local config"
     },
     {
       "path": "UniXNU-sm8550-common",
@@ -41,7 +41,7 @@
       "sync_branch": "huanmeng/main",
       "commit": "2dc650ca76ae38715cd0712e60a44b14fe251745",
       "ahead_of_upstream": 0,
-      "summary": "Shared SM8550 SoC definitions (tracks upstream/main with zero local divergence)"
+      "summary": "Shared SM8550 SoC definitions pinned by cd88dp6-16k"
     },
     {
       "path": "uefi-sheng",
@@ -51,9 +51,9 @@
       "fork_url": "https://github.com/zus12873/uefi-sheng.git",
       "upstream_branch": "sheng",
       "sync_branch": "huanmeng/main",
-      "commit": "1f116c586fddd35162da7ecb3cf391cdc64bc436",
-      "ahead_of_upstream": 4,
-      "summary": "Mu-Silicium UEFI firmware for sheng with 12 GiB dynamic ABL memory map derivation and M6.0 R1 9 GiB window reclaim (10.32 GiB usable RAM)"
+      "commit": "ec496e3ff2d4edf7df3fb06800397f44d776820c",
+      "ahead_of_upstream": 5,
+      "summary": "Mu-Silicium UEFI firmware for sheng with 12 GiB dynamic ABL memory map derivation and 9 GiB window reclaim (10.32 GiB usable RAM)"
     },
     {
       "path": "NativeMetal",
@@ -63,9 +63,9 @@
       "fork_url": "https://github.com/zus12873/NativeMetal.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "8a563a882c5ce6e5c9dd337d7d55296d0350c248",
-      "ahead_of_upstream": 26,
-      "summary": "Native Adreno 740 Metal driver stack (upstream PR #69/#70/#71 + A740 SYSMEM+LRZ routing, lock-free inner mutex split, FastSync SP->SP & UBWC4 UCHE coherence, B2T A2D blits, empty-submit elision, scoped MTLFence/render barriers, and HW-VSC groundwork)"
+      "commit": "075856095fb2deae8e5b3e92da80a7fcae8124ed",
+      "ahead_of_upstream": 13,
+      "summary": "Native Adreno 740 Metal driver stack: >255B CoreImage HDR DAG names, Metal 3 indirect argument buffer encoder/layout for VFX/Weather, FP16 FTZ div widening, amplification_id/cmpxchg.weak, A740 FLUSH_PER_OVERLAP + Tier-2 null desc/clamp, and compute-only MTLHeap TILED_6_3 (PR #81)"
     },
     {
       "path": "LLM-Docs",
@@ -75,9 +75,9 @@
       "fork_url": "https://github.com/zus12873/LLM-Docs.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "cc80d23f6779279b3870669be21cc44d2d6ac165",
+      "commit": "90f1a318c1b2115baa73c440e25f8c87bf5b1868",
       "ahead_of_upstream": 0,
-      "summary": "UniXNU cross-session technical documentation mirror including sheng 120 FPS Minecraft & ACK roadmap (tracks upstream/main cleanly)"
+      "summary": "UniXNU cross-session technical documentation mirror tracking upstream/main (companion PR #13 open)"
     },
     {
       "path": "UniXNU/drivers/Adreno740",
@@ -87,9 +87,9 @@
       "fork_url": "https://github.com/zus12873/Adreno740.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "2e7fcc383656049f3fba99371206393086a88730",
-      "ahead_of_upstream": 9,
-      "summary": "Upstream PR #36/#37 (GL drawable broker, coherent WC/WB imports, unlocked retire dc civac) + bounded snapshot() IB scan (PR #34), Method 21 SubmitManifestFlex (PR #33), A740 STOP-edge preempt yield fix, and owned-page map"
+      "commit": "f98fc68f67ba49ccbe8d47200a35bdcb287aace9",
+      "ahead_of_upstream": 13,
+      "summary": "Adreno 740 kernel driver pinned by cd88dp6-16k (16K/4K hybrid ArmSmmu4K, Method 21 SubmitManifestFlex, bounded snapshot() IB scan PR #34, owned-page map)"
     },
     {
       "path": "UniXNU/drivers/AdrenoMetal",
@@ -111,9 +111,9 @@
       "fork_url": "https://github.com/zus12873/AppleKeyStoreState.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "9de5dbd032c8bf4abe178c0c2732e0b5345f9258",
-      "ahead_of_upstream": 2,
-      "summary": "macOS soft screen-lock latch (sel 8/32 -> sel 9 kIOReturnNotPermitted on empty passcode) + per-user NotFound"
+      "commit": "c4f2f650e5cb1e1952b995972f38623729d8e3fc",
+      "ahead_of_upstream": 5,
+      "summary": "macOS systemKeychain (-6) exemption, selector 31 aks_get_configuration, and OOL structureOutputDescriptor prepare/complete (PR #4)"
     },
     {
       "path": "UniXNU/drivers/ArmCpu",
@@ -123,9 +123,9 @@
       "fork_url": "https://github.com/zus12873/ArmCpu.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "d5d84ebd435e62fddaae09e65eaad27fdb8df451",
-      "ahead_of_upstream": 2,
-      "summary": "Post-SMP round-robin peripheral SPI IRQ retargeting to online P-cores + R16 updates"
+      "commit": "3037d09f03e598f3612143c992a73dbb932a4301",
+      "ahead_of_upstream": 13,
+      "summary": "Post-SMP P-core SPI IRQ routing, PSCI idle parking, debugger rendezvous pre-wake, and PSCI deep-sleep wait"
     },
     {
       "path": "UniXNU/drivers/DarwinBoot",
@@ -135,8 +135,8 @@
       "fork_url": "https://github.com/zus12873/DarwinBoot.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "2f804f726e42c5d04030dafb6bb5cc8e07979daf",
-      "ahead_of_upstream": 5,
+      "commit": "6c6709e4ec56a171f59ac8728e2ecb00806c0cc4",
+      "ahead_of_upstream": 2,
       "summary": "9 GiB DarwinBoot memory window, /chosen/darwinboot-memory-floor, and relocated DxeCore HOB list size recovery"
     },
     {
@@ -147,9 +147,21 @@
       "fork_url": "https://github.com/zus12873/GopFramebuffer.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "530edd8ab21add281e624b60c148b7941405f82b",
-      "ahead_of_upstream": 9,
-      "summary": "Display-wait GPU DCVS wakeup hint, lock-free ring fence fallback, 8 ms IRQ safety timer, panel-off export & display perf fixes"
+      "commit": "572de0f4391d392a3b7b53d4dda159dd0eb320f6",
+      "ahead_of_upstream": 21,
+      "summary": "Hardware DPU VBlank IRQ callback, display-wait GPU DCVS wakeup hint, lock-free ring fence fallback, and panel-off export"
+    },
+    {
+      "path": "UniXNU/drivers/RamBlock",
+      "kind": "submodule",
+      "repo": "RamBlock",
+      "upstream_url": "https://github.com/UniXNU/RamBlock.git",
+      "fork_url": "https://github.com/zus12873/RamBlock.git",
+      "upstream_branch": "main",
+      "sync_branch": "huanmeng/main",
+      "commit": "91c01ff49d4659878b57ef14bacb4d5e1fae0bca",
+      "ahead_of_upstream": 3,
+      "summary": "4 MiB / 1024-segment transfer limits and pipelined multi-stage readv passthrough"
     },
     {
       "path": "UniXNU/drivers/SoftwareAES",
@@ -164,6 +176,18 @@
       "summary": "Per-device FairPlay Streaming key 0x89c derivation and refusal telemetry"
     },
     {
+      "path": "UniXNU/kits/ArmSmmu4K",
+      "kind": "submodule",
+      "repo": "ArmSmmu4K",
+      "upstream_url": "https://github.com/UniXNU/ArmSmmu4K.git",
+      "fork_url": "https://github.com/zus12873/ArmSmmu4K.git",
+      "upstream_branch": "main",
+      "sync_branch": "huanmeng/main",
+      "commit": "16cdcab15f7c62ea8696357817366b474b7ba41a",
+      "ahead_of_upstream": 1,
+      "summary": "4 KiB GPU SMMU stage-1 page table engine for 16 KiB CPU / 4 KiB GPU hybrid mode"
+    },
+    {
       "path": "UniXNU/kits/XnuPrelink",
       "kind": "submodule",
       "repo": "XnuPrelink",
@@ -172,8 +196,8 @@
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
       "commit": "cece654a0d2eb258acd6ec0d221ff0ccf7a47b64",
-      "ahead_of_upstream": 1,
-      "summary": "Prune IOKitPersonalities targeting bundles outside prelink closure (PR #10)"
+      "ahead_of_upstream": 0,
+      "summary": "XNU prelink tooling (tracks upstream/main)"
     },
     {
       "path": "UniXNU-sheng/drivers/Ath12kWifi",
@@ -183,9 +207,9 @@
       "fork_url": "https://github.com/zus12873/Ath12kWifi.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "9f32a5e3ea0f67072be63605d5d1c45edfe0416e",
-      "ahead_of_upstream": 58,
-      "summary": "WCN7850 AWDL/AirDrop engine, nonblocking ROC, REO mode-0 recovery & dedup, HE MCS 12/13 clamp, 4096/2048 RXDMA + 2048-slot TX ring & coexistence pacing (PR #18)"
+      "commit": "70c9b342e2d2e0aa66dbbe8aacb5bbca9919ad98",
+      "ahead_of_upstream": 59,
+      "summary": "WCN7850 AWDL/AirDrop engine, MHI M3 suspend/resume, nonblocking ROC, HE MCS 12/13 clamp, and high-throughput datapath"
     },
     {
       "path": "UniXNU-sheng/drivers/QcaBluetooth",
@@ -195,9 +219,21 @@
       "fork_url": "https://github.com/zus12873/QcaBluetooth.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "34db3aed7a73ccc3834c2b5b413c2ad053065487",
-      "ahead_of_upstream": 1,
-      "summary": "2.4 GHz Wi-Fi/AWDL LE scan window and duty-cycle coexistence cap (PR #7)"
+      "commit": "0c6cc4565b9d4a4167ea6586c16be071441b4beb",
+      "ahead_of_upstream": 2,
+      "summary": "2.4 GHz Wi-Fi/AWDL LE scan window and duty-cycle coexistence cap"
+    },
+    {
+      "path": "UniXNU-sheng/drivers/QcomDwc3",
+      "kind": "submodule",
+      "repo": "QcomDwc3",
+      "upstream_url": "https://github.com/UniXNU/QcomDwc3.git",
+      "fork_url": "https://github.com/zus12873/QcomDwc3.git",
+      "upstream_branch": "main",
+      "sync_branch": "huanmeng/main",
+      "commit": "4d36e0dcb2b5734a902d34d5ecbb92a619c7e659",
+      "ahead_of_upstream": 5,
+      "summary": "PS5169 retimer and QMP COM USB-C DP Alt-Mode coordination hooks, idempotent mode switch, and XDCI HS keepalive (PR #3)"
     },
     {
       "path": "UniXNU-sheng/drivers/ShengHidInput",
@@ -209,7 +245,7 @@
       "sync_branch": "huanmeng/main",
       "commit": "06d783cfaeb5a2020423fe55038ab51aec813229",
       "ahead_of_upstream": 4,
-      "summary": "Focus Pen digitizer/BLE/3-key intake (PR #7), Xiaomi Smart Pen Gen 2 BLE discovery fallback, hover & touch lift/idle fixes"
+      "summary": "Focus Pen & Xiaomi Smart Pen Gen 2 BLE/digitizer support, hover & touch lift/idle fixes"
     },
     {
       "path": "UniXNU-sheng/drivers/ShengNovatekTouch",
@@ -231,9 +267,9 @@
       "fork_url": "https://github.com/zus12873/ShengUfs.git",
       "upstream_branch": "main",
       "sync_branch": "huanmeng/main",
-      "commit": "da1a072a0a17960b2c30723edfe952dbec1a5ff8",
-      "ahead_of_upstream": 6,
-      "summary": "Cached coherent CPU mapping for WCN7850 96 MiB DMA window (PR #15) and non-quarantining shared QSEE RPMB pass-through"
+      "commit": "05f05fde03e9f82c160ceceb044531f4a91bde0b",
+      "ahead_of_upstream": 16,
+      "summary": "16K verified-root PAGE_SIZE alignment (PR #21), UFSHCI AH8 + 4-slot pipelined readv, coherent WCN7850 DMA & multi-slot DPU SMMU windows"
     }
   ]
 }

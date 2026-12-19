@@ -2,6 +2,27 @@
 
 更新于：2026-12-19
 
+### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
+
+- **上游 PR 批次（全部零 AI 署名、无本地镜像名、全在独立 `*-pr-*` worktree 验证提交，主工作树零修改）**：
+  - **Ready for Review（8 代码 PR + 1 文档 PR，均完成主机测试 + 实机验证）**：
+    - [UniXNU/UniXNU#398](https://github.com/UniXNU/UniXNU/pull/398)（`a722990f`）：16 KiB `dyld`/`fsck_apfs` CS 重验补回 `ml_timebase_user_fixup` 根因修复（替代临时绕过 `UniXNU-sheng#220`；171 补丁 0-fuzz + `test_text_fixup.py` 11/11 PASS）。
+    - [UniXNU/UniXNU#399](https://github.com/UniXNU/UniXNU/pull/399)（`fd2836f0`）：`/Library/Apple` 内核期物化 + `session-restorer` 触控板手势自愈 + `MusicBridge` 逐 `trun` `data_offset`（171 补丁 0-fuzz + 3/3 + 184/184+145/145 + 9/9 PASS）。
+    - [UniXNU/AppleKeyStoreState#4](https://github.com/UniXNU/AppleKeyStoreState/pull/4)（`5b99277`）：`-6` `systemKeychain` 豁免 + selector `31` `aks_get_configuration` + OOL `structureOutputDescriptor` `prepare()`/`complete()`（`test_closed_boundary.py` ASan/UBSan PASS）。
+    - [UniXNU/NativeMetal#81](https://github.com/UniXNU/NativeMetal/pull/81)（`7079ab9`）：>255B `MTLB` 函数名（CoreImage HDR DAG）+ Metal 3 间参缓冲布局/编码器（VFX/Weather）+ `gen < 8` FP16 FTZ `frcp`/`fdiv` 展宽（`air-to-nir-v116`）+ `amplification_id`/SSBO 空指针比较/`cmpxchg.weak` + A740 `FLUSH_PER_OVERLAP`（含 `sysmem_fast_chain_`）/Tier-2 空描述符槽 0/分段恢复 + `gpuHandle` 槽位与越界钳位 + 仅计算 `MTLHeap` 默认 `TILED_6_3`（`verify_schemas`、`pm4_a740_test` ASan/UBSan、Rust 工作区、实 Mesa `test_air_v6_unit` 5 项新用例零回归、实 Mesa + `MTLCompiler` ObjC++ 4 项新用例全过）。
+    - [UniXNU/QcomDwc3#3](https://github.com/UniXNU/QcomDwc3/pull/3)（`3f90727`）：`PS5169` 与 QMP COM DP Alt-Mode 钩子 + 幂等切换 + XDCI HS 保活（`ucsi_host` ASan/UBSan PASS）。
+    - [UniXNU/UniXNU-sheng#222](https://github.com/UniXNU/UniXNU-sheng/pull/222)（`f697173`，`porting-record` CI PASS）：原生 USB-C DisplayPort Alt-Mode & SM8550 DPU 9.0 外接屏（`dp=1|2|3`；208×2 + 196×2 + 16073+25 + 467 + 144 IOLog 全部 PASS）。
+    - [UniXNU/UniXNU-sheng#224](https://github.com/UniXNU/UniXNU-sheng/pull/224)（`e8d501d`，`porting-record` CI PASS）：`Weather,WeatherWidget` `vmm-hide` + `AppPredictionClient` + `KeyStoreProbe` `-6` + 面板冷启唤醒与防抖加固 + PSCI 默认 `0x40000004` + `mem_bcm` 诊断 + GPU IFPC/非 IFPC GX MMIO/IRQ 防护（保持 `gpu-ifpc=0 gpu-acd=0` 时 `RBBM_SW_RESET_CMD` 可用；注：`0081106` `bright_save=3` 与 `17479df` 因耦合已排除的 `bright_save=2` 桌面降频态，暂不并入 Ready PR #224，完整保留于 `huanmeng/main`）。
+    - [UniXNU/ShengUfs#21](https://github.com/UniXNU/ShengUfs/pull/21)（`9e9e055`）：16K `configureVerification()` `PAGE_SIZE` 对齐（10 项 C++ ASan/UBSan + 14/14 描述符校验 PASS）。
+    - [UniXNU/LLM-Docs#13](https://github.com/UniXNU/LLM-Docs/pull/13)（`754bc53`）：中英双语同步记录上述全部 GPU/显示/16K PR、更新 `Adreno740#33` 关闭状态与新增负结果，并已回链至 `NativeMetal#81`、`GopFramebuffer#18`、`UniXNU-sheng#221/#222/#224`。
+  - **Draft PRs（5 个，主机测试全过，`Not run on hardware`）**：
+    - 合盖外屏算力保持与 `protectionBits() -> 0` 三仓联动：[UniXNU/GopFramebuffer#18](https://github.com/UniXNU/GopFramebuffer/pull/18)（`da567c5`）、[UniXNU/ArmCpu#14](https://github.com/UniXNU/ArmCpu/pull/14)（`42a98da`）、[UniXNU/UniXNU-sheng#221](https://github.com/UniXNU/UniXNU-sheng/pull/221)（`b662df8`，`porting-record` CI PASS）。
+    - [UniXNU/UniXNU#400](https://github.com/UniXNU/UniXNU/pull/400)（`4a19761c`，`owner-vg-vfs=1`）与 [UniXNU/UniXNU-sheng#223](https://github.com/UniXNU/UniXNU-sheng/pull/223)（`ee39939`，`porting-record` CI PASS，`ShengFingerprint.prefPane` + `SFAuthorizationPluginView`）。
+  - **已关闭被替代 PR**：[UniXNU/Adreno740#33](https://github.com/UniXNU/Adreno740/pull/33) 已关闭（Method 21 已由上游合入的 `UniXNU/Adreno740#39` `29ae992` 覆盖）。
+- **个人 Fork 保守同步（全 22 仓 `zus12873/*` 分支 `huanmeng/main` 锁定至实机稳定基线 `cd88dp6-16k`）**：
+  - 经用户确认，对 12-10 后执行过上游 rebase 的 5 仓（`UniXNU`、`NativeMetal`、`DarwinBoot`、`GopFramebuffer`、`ShengUfs`）先备份旧快照至 `archive/huanmeng-20261210`，再以 `--force-with-lease` 更新 `huanmeng/main`；其余 17 仓均无冲突 fast-forward / 新建或已是最新。
+  - 更新 `manifest/repos-sync.json`（补齐 `RamBlock`、`ArmSmmu4K`、`QcomDwc3` 至全 22 仓）、`README.md`、`README.zh-CN.md` 并推送工作区主仓 `zus12873/unixnu-huanmeng` `main`（推送前全量 diff 脱敏扫描 0 敏感信息泄漏）。
+
 ### 0-clamshell-stutter-and-sel82-fixes-20261219. 合盖主屏切换卡顿与 `WindowServer` selector `82` 受保护表面防崩双修复完成（`GopFramebuffer @ 77306f6`、`ArmCpu @ f83b564`、`UniXNU @ 515bde01`、`UniXNU-sheng-feat-usbc-dp @ fb566fb`；主机全绿，Not run on hardware）
 
 - **平板 `cd88dp6-16k` 实机采样结果（On hardware）**：

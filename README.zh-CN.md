@@ -28,7 +28,7 @@
 
 工作区将本机 12 GiB 整合与上游贡献严格分层：通用驱动与系统修复拆分为自包含 PR 提交至上游，完整实机验证数据持续落盘在 [`HANDOFF.md`](HANDOFF.md)，各 fork 同步快照锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)。
 
-**🎉 最新进展：** **NativeMetal** Adreno 740 图形加速结合 SM8550 GPU LLCC、SYSMEM+LRZ 路由、无锁提交拆分、B2T A2D 硬件拷图与 FastSync L2 UCHE 优化，在真机《赛博朋克 2077》（`1024×768` FSR2 性能模式）基准已跑至 **`19.06 Avg FPS`**（`Min/Max 12.90/28.92`）；同 Apple ID **双向隔空投送（AirDrop）**（`awdl0` + `en0` 共存）、WCN7850 Wi-Fi 实测 **528 Mbps** 冒烟 / **443 Mbps** 单流（`39.7 GB` 零错误长稳）、**原生内置 Apple `MTCompactV7` 多指触控板**与壁纸优先有序会话恢复也均已在真机跑通。
+**🎉 最新进展（2026-12-19，`cd88dp6-16k`）：** 原生 **16 KiB CPU / 4 KiB GPU 混合页表**、**原生 USB-C DisplayPort Alt-Mode 外接显示器**（`dp=1|2|3`，1080p60/1440p144/4K、带供电 C2DP、热插拔与合盖切主屏）、**天气 App 3D 动态云层 VFX**（`NativeMetal` Metal 3 间参缓冲编码器 + FP16 FTZ 展宽 + `vmm-hide`）、**CoreImage >255 字节 HDR 拼接 DAG**、**1.16–1.23 GB/s UFS 流水读**以及《赛博朋克 2077》**`19.22 Avg FPS`**（`1024×768` FSR2 性能模式）均已实机验证。所有通用改进已拆分为 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + [LLM-Docs#13](https://github.com/UniXNU/LLM-Docs/pull/13)），全 22 个 `zus12873/*` 个人 fork 均已同步至 `huanmeng/main`。
 
 上游文档：[unixnu.com/zh/](https://unixnu.com/zh/)。最新实机里程碑与待办清单：[`HANDOFF.md`](HANDOFF.md)。
 
@@ -38,18 +38,19 @@
 
 | 子系统 | 状态 | 核心进展与实测数据 |
 | --- | --- | --- |
-| **引导与大内存** | 实机已验证 | `uefi-sheng` 12 GiB 动态 ABL 内存图 + `DarwinBoot` 9 GiB 窗口回收，系统可用物理内存 **10.32 GiB** |
-| **GPU（`NativeMetal` / A740）** | 实机已验证 | macOS 27.3 默认 `gpu_backend = "native"` + SM8550 GPU LLCC；桌面与《赛博朋克 2077》稳定运行（`1024×768` FSR2 性能模式 **`19.06 Avg FPS`**，`Min/Max 12.90/28.92`） |
+| **引导与大内存** | 实机已验证 | 原生 16 KiB CPU / 4 KiB GPU 混合页表（[UniXNU#398](https://github.com/UniXNU/UniXNU/pull/398)、[ShengUfs#21](https://github.com/UniXNU/ShengUfs/pull/21)），`uefi-sheng` 12 GiB 动态 ABL 内存图 + `DarwinBoot` 9 GiB 回收，可用内存 **10.32 GiB** |
+| **GPU（`NativeMetal` / A740）** | 实机已验证 | 默认 `gpu_backend = "native"` + SM8550 GPU LLCC；>255B CoreImage HDR DAG、Metal 3 VFX 间参编码器、FP16 FTZ 展宽、Tier-2 空描述符与越界钳位、仅计算 `MTLHeap` `TILED_6_3`（[NativeMetal#81](https://github.com/UniXNU/NativeMetal/pull/81)）；《赛博朋克 2077》**`19.22 Avg FPS`** |
+| **显示与 USB-C DP** | 实机已验证 | 原生 USB-C DisplayPort Alt-Mode + SM8550 DPU 9.0 `CTL_1`/`INTF_0` 外接屏（`dp=1|2|3`，[QcomDwc3#3](https://github.com/UniXNU/QcomDwc3/pull/3)、[UniXNU-sheng#222](https://github.com/UniXNU/UniXNU-sheng/pull/222)）；硬件 DPU VBlank IRQ 与 NT36532E 面板偏压待机 |
 | **CPU 调度与热控** | 实机已验证 | SM8550 ACV BCM + LMh CPUFreq + `VDD_APC1` 防 LMh 软限频 + 自动热控充电旁路、P 核 SPI 亲和路由、显示等待唤醒 GPU DCVS、多源 `ThermalLevel` 融合（[#171](https://github.com/UniXNU/UniXNU-sheng/pull/171) 已合入） |
-| **Wi-Fi / AirDrop / AirPlay** | 实机已验证 | WCN7850 单跳冒烟 `528.3 Mbps` / 单流 `443.0 Mbps`（`39.7 GB` 零错零泄漏），`awdl0` + `en0` 共存双向 AirDrop，AirPlay 4:2:0 / 软解默认配置 |
+| **Wi-Fi / AirDrop / AirPlay** | 实机已验证 | WCN7850 单跳冒烟 `528.3 Mbps` / 单流 `443.0 Mbps`（`39.7 GB` 零错零泄漏），MHI M3 休眠唤醒，`awdl0` + `en0` 共存双向 AirDrop，AirPlay 4:2:0 / 软解默认配置 |
 | **输入与音频外设** | 实机已验证 | 原生内置 Apple `MTCompactV7` 多指触控板、Novatek 触控、小米焦点笔 / 2 代笔（磁吸充电 + BLE 压感）、ADSP/CS35L43 扬声器与麦克风、蓝牙 |
-| **休眠与电源管理** | 实机已验证 | `platform-sleep=1` WFI 平台休眠与电源键唤醒（Wi-Fi/蓝牙/SSH 唤醒存活）；AC 同步与 SM8550 `smart_chg` 旁路（[#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)） |
-| **macOS 生态与体验** | 实机已验证（FairPlay Phase B 仅主机验证） | Apple ID 登录（[#324](https://github.com/UniXNU/UniXNU/pull/324) 已合入）、App Store、壁纸优先/轻量优先有序会话恢复（[#352](https://github.com/UniXNU/UniXNU/pull/352)）、Apple Music Widevine 桥接（[#334](https://github.com/UniXNU/UniXNU/pull/334)）；Phase B 原生 FairPlay 流媒体已过主机真 KSM 验证 |
-| **指纹与锁屏** | 部分完成（硬件 / 主机验证） | FPC1020 + QSEE TA + 共享 UFS RPMB listener 已在硬件就绪；`AppleKeyStoreState` macOS 软锁屏锁存已完成主机测试 |
+| **休眠与电源管理** | 实机已验证 | `platform-sleep=1` 默认核级 PSCI `0x40000004`、GPU GX MMIO/IRQ 防挂起（[UniXNU-sheng#224](https://github.com/UniXNU/UniXNU-sheng/pull/224)），AC 同步与 `smart_chg` 旁路（[#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)） |
+| **macOS 生态与体验** | 实机已验证 | Apple ID 登录（[#324](https://github.com/UniXNU/UniXNU/pull/324) 已合入）、App Store、`/Library/Apple` CLT 物化 + 触控板手势自愈 + `MusicBridge` `trun` 修复（[UniXNU#399](https://github.com/UniXNU/UniXNU/pull/399)）、`AppleKeyStoreState` `-6`/sel 31/OOL 修复（[AppleKeyStoreState#4](https://github.com/UniXNU/AppleKeyStoreState/pull/4)）、天气 VFX 与 Apps 列表修复 |
+| **指纹与合盖外屏** | 仅主机验证（Draft） | FPC1020 + QSEE TA 硬件就绪；系统设置指纹 prefPane + `SFAuthorizationPluginView`（[UniXNU-sheng#223](https://github.com/UniXNU/UniXNU-sheng/pull/223)）、合盖外屏算力保持与 `protectionBits() -> 0`（[GopFramebuffer#18](https://github.com/UniXNU/GopFramebuffer/pull/18)、[ArmCpu#14](https://github.com/UniXNU/ArmCpu/pull/14)、[UniXNU-sheng#221](https://github.com/UniXNU/UniXNU-sheng/pull/221)）及 `owner-vg-vfs=1`（[UniXNU#400](https://github.com/UniXNU/UniXNU/pull/400)）均以 Draft 提交（`Not run on hardware`） |
 
 ## 仓库
 
-本工作区协同维护的 6 个顶层仓库（全部 19 个仓库均已同步至 `huanmeng/main` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
+本工作区协同维护的 6 个顶层仓库（全部 22 个仓库均已按实机基线 `cd88dp6-16k` 同步至 `huanmeng/main` 分支并锁定在 [`manifest/repos-sync.json`](manifest/repos-sync.json)）：
 
 | 仓库 | 上游 | 个人 Fork（`zus12873`） | 内容 |
 | --- | --- | --- | --- |
@@ -61,45 +62,59 @@
 | `LLM-Docs` | [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs) | [zus12873/LLM-Docs](https://github.com/zus12873/LLM-Docs) | UniXNU 跨会话技术文档镜像 |
 
 <details>
-<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 13 仓，分支 <code>huanmeng/main</code>）</summary>
+<summary>驱动与工具子模块清单（<code>manifest/repos-sync.json</code> 锁定 16 仓，分支 <code>huanmeng/main</code>）</summary>
 
 | 子模块路径 | 个人 Fork（`zus12873`） | 说明 |
 | --- | --- | --- |
-| `UniXNU/drivers/Adreno740` | [zus12873/Adreno740](https://github.com/zus12873/Adreno740) | 限幅 `snapshot()` IB 扫描、Method 21 `SubmitManifestFlex`、无锁 fence 唤醒 |
+| `UniXNU/drivers/Adreno740` | [zus12873/Adreno740](https://github.com/zus12873/Adreno740) | 16K/4K 混合页表、Method 21、限幅 `snapshot()` IB 扫描（[PR #34](https://github.com/UniXNU/Adreno740/pull/34)） |
 | `UniXNU/drivers/AdrenoMetal` | [zus12873/AdrenoMetal](https://github.com/zus12873/AdrenoMetal) | `m2v` 回退后端优化与 HDR argument encoder |
-| `UniXNU/drivers/AppleKeyStoreState` | [zus12873/AppleKeyStoreState](https://github.com/zus12873/AppleKeyStoreState) | macOS 软锁屏锁存（`sel 8/32` → `sel 9`） |
-| `UniXNU/drivers/ArmCpu` | [zus12873/ArmCpu](https://github.com/zus12873/ArmCpu) | SMP 启动后将外设 SPI 中断轮询路由至在线 P 核 |
+| `UniXNU/drivers/AppleKeyStoreState` | [zus12873/AppleKeyStoreState](https://github.com/zus12873/AppleKeyStoreState) | `systemKeychain (-6)`、selector 31 与 OOL `prepare()`/`complete()`（[PR #4](https://github.com/UniXNU/AppleKeyStoreState/pull/4)） |
+| `UniXNU/drivers/ArmCpu` | [zus12873/ArmCpu](https://github.com/zus12873/ArmCpu) | P 核 SPI 亲和路由、PSCI 休眠/深睡与调试器唤醒 |
 | `UniXNU/drivers/DarwinBoot` | [zus12873/DarwinBoot](https://github.com/zus12873/DarwinBoot) | 9 GiB 内存窗口、`/chosen/darwinboot-memory-floor` 与 HOB 恢复 |
-| `UniXNU/drivers/GopFramebuffer` | [zus12873/GopFramebuffer](https://github.com/zus12873/GopFramebuffer) | 显示等待唤醒 GPU DCVS 与无锁 ring fence 回退 |
+| `UniXNU/drivers/GopFramebuffer` | [zus12873/GopFramebuffer](https://github.com/zus12873/GopFramebuffer) | 硬件 DPU VBlank IRQ、显示等待唤醒 GPU DCVS 与无锁 ring fence 回退 |
+| `UniXNU/drivers/RamBlock` | [zus12873/RamBlock](https://github.com/zus12873/RamBlock) | 4 MiB / 1024 段传输上限与多缓冲 `readv` 流水读 |
 | `UniXNU/drivers/SoftwareAES` | [zus12873/SoftwareAES](https://github.com/zus12873/SoftwareAES) | 按设备派生 FairPlay 密钥与拒绝遥测 |
-| `UniXNU/kits/XnuPrelink` | [zus12873/XnuPrelink](https://github.com/zus12873/XnuPrelink) | 裁剪 prelink 闭包外 bundle 的悬空 `IOKitPersonalities` |
-| `UniXNU-sheng/drivers/Ath12kWifi` | [zus12873/Ath12kWifi](https://github.com/zus12873/Ath12kWifi) | WCN7850 AWDL/AirDrop 引擎、非阻塞 ROC、HE MCS 12/13 限幅与高吞吐数据面 |
+| `UniXNU/kits/ArmSmmu4K` | [zus12873/ArmSmmu4K](https://github.com/zus12873/ArmSmmu4K) | 16 KiB CPU / 4 KiB GPU 混合页表 SMMU 引擎 |
+| `UniXNU/kits/XnuPrelink` | [zus12873/XnuPrelink](https://github.com/zus12873/XnuPrelink) | XNU prelink 工具（紧跟 `upstream/main`） |
+| `UniXNU-sheng/drivers/Ath12kWifi` | [zus12873/Ath12kWifi](https://github.com/zus12873/Ath12kWifi) | WCN7850 AWDL/AirDrop 引擎、MHI M3 休眠唤醒与高吞吐数据面 |
 | `UniXNU-sheng/drivers/QcaBluetooth` | [zus12873/QcaBluetooth](https://github.com/zus12873/QcaBluetooth) | 2.4 GHz Wi-Fi/AWDL 共存期 LE 扫描限流 |
+| `UniXNU-sheng/drivers/QcomDwc3` | [zus12873/QcomDwc3](https://github.com/zus12873/QcomDwc3) | PS5169 / QMP COM DP Alt-Mode 钩子与 XDCI HS 保活（[PR #3](https://github.com/UniXNU/QcomDwc3/pull/3)） |
 | `UniXNU-sheng/drivers/ShengHidInput` | [zus12873/ShengHidInput](https://github.com/zus12873/ShengHidInput) | 小米焦点笔与触控笔 2 代 BLE / 压感接入 |
 | `UniXNU-sheng/drivers/ShengNovatekTouch` | [zus12873/ShengNovatekTouch](https://github.com/zus12873/ShengNovatekTouch) | 共模干扰隔离与开盖/远离基线重建 |
-| `UniXNU-sheng/drivers/ShengUfs` | [zus12873/ShengUfs](https://github.com/zus12873/ShengUfs) | WCN7850 DMA 窗口 cached coherent 映射；共享 QSEE RPMB 透传 |
+| `UniXNU-sheng/drivers/ShengUfs` | [zus12873/ShengUfs](https://github.com/zus12873/ShengUfs) | 16K `PAGE_SIZE` vroot 对齐（[PR #21](https://github.com/UniXNU/ShengUfs/pull/21)）、AH8 + 4 槽 `readv` 与 DPU SMMU 窗口 |
 
 </details>
 
 ## 上游 PR 进展
 
-### 待合入（Open）
+### 待合入（Ready for Review）
 
-- **AirDrop / AirPlay 与 WCN7850 Wi-Fi 性能栈（5 仓联动）**：
-  [UniXNU#354](https://github.com/UniXNU/UniXNU/pull/354) ·
-  [ShengUfs#15](https://github.com/UniXNU/ShengUfs/pull/15) ·
-  [Ath12kWifi#18](https://github.com/UniXNU/Ath12kWifi/pull/18) ·
-  [QcaBluetooth#7](https://github.com/UniXNU/QcaBluetooth/pull/7) ·
-  [UniXNU-sheng#178](https://github.com/UniXNU/UniXNU-sheng/pull/178)
-- **原生内置 Apple 多指触控板（3 仓联动）**：
-  [XnuPrelink#10](https://github.com/UniXNU/XnuPrelink/pull/10) ·
-  [UniXNU#355](https://github.com/UniXNU/UniXNU/pull/355) ·
-  [UniXNU-sheng#179](https://github.com/UniXNU/UniXNU-sheng/pull/179)
-- **桌面体验、电源与 GPU**：
-  [UniXNU#352](https://github.com/UniXNU/UniXNU/pull/352)（有序会话恢复） ·
-  [UniXNU-sheng#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)（电池同步与 `smart_chg` 旁路） ·
-  [UniXNU#334](https://github.com/UniXNU/UniXNU/pull/334)（Music.app Widevine 播放桥接） ·
-  [Adreno740#33](https://github.com/UniXNU/Adreno740/pull/33) / [#34](https://github.com/UniXNU/Adreno740/pull/34)
+- **2026-12-19 GPU、USB-C 外接屏、16K 与平台稳定性批次**：
+  [NativeMetal#81](https://github.com/UniXNU/NativeMetal/pull/81) ·
+  [QcomDwc3#3](https://github.com/UniXNU/QcomDwc3/pull/3) ·
+  [UniXNU-sheng#222](https://github.com/UniXNU/UniXNU-sheng/pull/222)（USB-C DP 外接屏） ·
+  [UniXNU-sheng#224](https://github.com/UniXNU/UniXNU-sheng/pull/224)（天气 `vmm-hide`、`AppPredictionClient`、面板唤醒、PSCI 默认、GPU GX 防护） ·
+  [UniXNU#398](https://github.com/UniXNU/UniXNU/pull/398)（16K `dyld`/`fsck` CS 根治） ·
+  [ShengUfs#21](https://github.com/UniXNU/ShengUfs/pull/21)（16K vroot 对齐） ·
+  [UniXNU#399](https://github.com/UniXNU/UniXNU/pull/399)（`/Library/Apple`、手势、`MusicBridge`） ·
+  [AppleKeyStoreState#4](https://github.com/UniXNU/AppleKeyStoreState/pull/4)（`-6`、sel 31、OOL prepare） ·
+  [LLM-Docs#13](https://github.com/UniXNU/LLM-Docs/pull/13)
+- **既有待合入系列**：
+  [UniXNU#354](https://github.com/UniXNU/UniXNU/pull/354)（AirDrop/AirPlay） ·
+  [UniXNU-sheng#179](https://github.com/UniXNU/UniXNU-sheng/pull/179)（`MTCompactV7` 触控板） ·
+  [UniXNU-sheng#174](https://github.com/UniXNU/UniXNU-sheng/pull/174)（电池同步与 `smart_chg`） ·
+  [UniXNU#334](https://github.com/UniXNU/UniXNU/pull/334)（Music.app Widevine 桥接） ·
+  [Adreno740#34](https://github.com/UniXNU/Adreno740/pull/34)（限幅 `snapshot()` IB 扫描）
+
+### 草稿（Draft — 仅主机验证，未上机）
+
+- **合盖外屏算力保持与 `protectionBits() -> 0`（3 仓联动）**：
+  [GopFramebuffer#18](https://github.com/UniXNU/GopFramebuffer/pull/18) ·
+  [ArmCpu#14](https://github.com/UniXNU/ArmCpu/pull/14) ·
+  [UniXNU-sheng#221](https://github.com/UniXNU/UniXNU-sheng/pull/221)
+- **可选 VFS 卷组与系统设置指纹 UI**：
+  [UniXNU#400](https://github.com/UniXNU/UniXNU/pull/400)（`owner-vg-vfs=1`） ·
+  [UniXNU-sheng#223](https://github.com/UniXNU/UniXNU-sheng/pull/223)（`ShengFingerprint.prefPane` + `SFAuthorizationPluginView`）
 
 <details>
 <summary>部分已合入上游 PR</summary>
