@@ -4,13 +4,13 @@
 
 ### 0-upstream-sync-worktree-20261219. 上游跟踪与本地特性保留同步树已建立
 
-- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `74a5094`。
+- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `4ee4d9e`。
 - revision matrix：[`docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md`](docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md)；多仓快照：[`manifest/upstream-sync-20261219.json`](manifest/upstream-sync-20261219.json)；range-diff 汇总：`reports/upstream-sync-20261219/range-diff-summary.md`。
 - 已用只读远端校验并更新 tracking refs：`UniXNU @ 0f59c670`、`UniXNU-sheng @ 969ce47b`、`NativeMetal @ bb5a94e`、`uefi-sheng @ 39e7a6e`。没有执行 `pull`、`merge`、`rebase`、`reset` 或 `clean`。
 - Wave 1A/1B/1C 已按依赖链在四个组件同步 worktree 中复核。等价上游 patch 只保留一次，未重复 cherry-pick。原始工作树的 dirty policy、dirty 子模块和未跟踪生成物未改动。
-- 新同步树主机验证：Wave 1A SoftwareAES `2/2`、XnuPrelink `71/71`；Wave 1B NativeMetal C++/Rust `23/23 + 51/51`；Wave 1C CPUFreq/DCVS/I2C/WN8030/背光通过。Wi-Fi AWDL 检查因隔离树未初始化 Ath12kWifi 子模块而阻塞，DarwinBoot parser 因缺少 `make-sheng-adt.py` 输入而阻塞。
+- 新同步树主机验证：Wave 1A SoftwareAES `2/2`、XnuPrelink `71/71`；Wave 1B NativeMetal C++/Rust `23/23 + 51/51`；Wave 1C CPUFreq/DCVS/I2C/WN8030/背光通过，Ath12kWifi `70c9b342` 上的 AWDL host 检查 `1686` 项通过。DarwinBoot parser 因缺少 `make-sheng-adt.py` 输入而阻塞。
 - 硬件状态：`Not run on hardware`。外置构建盘未挂载，本轮没有重打 payload，也没有操作平板。
-- 下一步：保持天气/GPU、显示/Wi-Fi、UEFI、SMMU/UFS 分轨。补齐隔离树 Ath12kWifi 后再单独复跑 AWDL，只有主机门禁通过且获得用户当次同意后，才准备 cold boot / `fastboot boot` A/B。
+- 下一步：保持天气/GPU、显示/Wi-Fi、UEFI、SMMU/UFS 分轨。AWDL 主机门禁已通过，仍保持硬件 A/B 单独门控。只有主机门禁通过且获得用户当次同意后，才准备 cold boot / `fastboot boot` A/B。
 
 ### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
 
