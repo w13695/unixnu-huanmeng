@@ -4,13 +4,13 @@
 
 ### 0-upstream-sync-worktree-20261219. 上游跟踪与本地特性保留同步树已建立
 
-- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，当前提交 `cdb7358aaf03cdb08a41f3cbcbe4dbc55b73a5e7`。
-- revision matrix：[`docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md`](docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md)；多仓快照：[`manifest/upstream-sync-20261219.json`](manifest/upstream-sync-20261219.json)。
+- 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `6288b27`。
+- revision matrix：[`docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md`](docs/superpowers/plans/2026-12-19-upstream-sync-revision-matrix.md)；多仓快照：[`manifest/upstream-sync-20261219.json`](manifest/upstream-sync-20261219.json)；range-diff 汇总：`reports/upstream-sync-20261219/range-diff-summary.md`。
 - 已用只读远端校验并更新 tracking refs：`UniXNU @ 0f59c670`、`UniXNU-sheng @ 969ce47b`、`NativeMetal @ bb5a94e`、`uefi-sheng @ 39e7a6e`。没有执行 `pull`、`merge`、`rebase`、`reset` 或 `clean`。
-- 从已验证 Wave 分支建立组件级同步 worktree：`UniXNU-feat-upstream-sync-20261219`、`UniXNU-sheng-feat-upstream-sync-20261219`、`NativeMetal-feat-upstream-sync-20261219`、`uefi-sheng-feat-upstream-sync-20261219`。原始工作树的 dirty policy、dirty 子模块和未跟踪生成物未改动。
-- 主机验证：Wave 1A SoftwareAES `2/2`、XnuPrelink `71/71`；Wave 1B NativeMetal C++/Rust `23/23 + 51/51`；Wave 1C CPUFreq/DCVS/I2C/WN8030/背光通过；Wave 2A NativeMetal 与 UEFI 8/12/16 GiB memory-map 通过。Wi-Fi AWDL 检查因隔离树未初始化 Ath12kWifi 子模块而阻塞，DarwinBoot parser 因缺少 `make-sheng-adt.py` 输入而阻塞。
+- Wave 1A/1B/1C 已按依赖链在四个组件同步 worktree 中复核。等价上游 patch 只保留一次，未重复 cherry-pick。原始工作树的 dirty policy、dirty 子模块和未跟踪生成物未改动。
+- 新同步树主机验证：Wave 1A SoftwareAES `2/2`、XnuPrelink `71/71`；Wave 1B NativeMetal C++/Rust `23/23 + 51/51`；Wave 1C CPUFreq/DCVS/I2C/WN8030/背光通过。Wi-Fi AWDL 检查因隔离树未初始化 Ath12kWifi 子模块而阻塞，DarwinBoot parser 因缺少 `make-sheng-adt.py` 输入而阻塞。
 - 硬件状态：`Not run on hardware`。外置构建盘未挂载，本轮没有重打 payload，也没有操作平板。
-- 下一步：在对应组件同步树中继续做 `git range-diff` 和逐提交依赖审计，保持天气/GPU、显示/Wi-Fi、UEFI、SMMU/UFS 分轨。通过主机门禁且获得用户当次同意后，才准备 cold boot / `fastboot boot` A/B。
+- 下一步：保持天气/GPU、显示/Wi-Fi、UEFI、SMMU/UFS 分轨。补齐隔离树 Ath12kWifi 后再单独复跑 AWDL，只有主机门禁通过且获得用户当次同意后，才准备 cold boot / `fastboot boot` A/B。
 
 ### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
 
