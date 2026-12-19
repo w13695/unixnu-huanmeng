@@ -4,7 +4,14 @@
 
 ### 0-latest-upstream-dp-12g-20261219. `codex/latest-upstream-20261219` 追齐主线 + 5 项本地功能补回 + 12 GiB 构建与打包（`Not run on hardware`）
 
-- **状态**：所有独立主机测试、12 GiB 构建、离线审计与双系统打包均由 `wave-verifier` 独立核验 PASS；**未触碰平板、基线检出、`cd88dp6-16k`、`cd88dp7-16k` 或旧 8 GiB 构建目录；零 push / 零 PR / 零 AI 署名**。硬件状态：`Not run on hardware`。
+- **主线检出已切换（2026-12-19 22:53）**：已将根目录下 5 个开发主检出（及全部子模块）切换至下方最新构建提交，所有切换前 HEAD 均保留 `backup/pre-switch-20261219` 回滚分支（`NativeMetal` 新建 `local/latest-upstream-20261219`，原 `local/integration-20261202-2077 @ 0758560` 保持不动）：
+  - `UniXNU` `main`：`515bde01` → **`c3a6cd472da6`**（23/23 子模块对齐，无 `-`/`+`/`U`；保留 `drivers/DarwinBoot/Test/__pycache__/`）
+  - `UniXNU-sheng` `main`：`84eaf663` → **`7beb755a52fb`**（8/8 子模块对齐，无 `-`/`+`/`U`；`scripts/policies/macos-27.3-26C5035r/` 9 个本地策略文件 SHA-256 切换前后字节一致；`drivers/QcomIris/{deps,out}` 与 `drivers/Ath12kWifi/tools/__pycache__/` 保留）
+  - `NativeMetal` `local/latest-upstream-20261219`：`07585609` → **`caf82f5bcbc3`**（保留 `tools/nm-a740-vsc-smoke/out/`）
+  - `uefi-sheng` `sheng`：`ec496e3f` → **`a4486991a00e`**
+  - `UniXNU-sm8550-common` `main`：`2dc650ca` → **`507be685956d`**（fast-forward）
+  - `LLM-Docs` `main`：保持 `90f1a318`（零本地提交）；各 `*-latest-upstream-20261219` 工作树保持原样。
+- **状态**：所有独立主机测试、12 GiB 构建、离线审计与双系统打包均由 `wave-verifier` 独立核验 PASS；**未触碰平板、`cd88dp6-16k`、`cd88dp7-16k` 或旧 8 GiB 构建目录；零 push / 零 PR / 零 AI 署名**。硬件状态：`Not run on hardware`。
 - **最新工作树元组（均在 `codex/latest-upstream-20261219`）**：
   - `UniXNU-latest-upstream-20261219 @ c3a6cd472da6`（基线 `e7b934c3`；子模块：`AppleKeyStoreState @ 5b99277a`［保留 `4be1a2f7` freestanding 头文件 + 完整 `c4f2f65`/`#4` `-6`/selector 31/OOL `prepare`/`complete`］、`GopFramebuffer @ d8b10a27`［`protectionBits()->0` + UBWC 4.0］、`ArmCpu @ 42a98da3`［`native_external_display_active`］、`XnuPrelink @ 1e1e0f00`［PR #13］、`ArmSmmu4K @ 1ed0093b`［PR #5 + Wave 2B］、`NativeMetal @ caf82f5b`、`Adreno740 @ 0bd6c5e4`、`DarwinBoot @ d4caa2cf`、`SoftwareAES @ 6940b69c`）。
   - `UniXNU-sheng-latest-upstream-20261219 @ 7beb755a52fb`（追齐上游 `c47c499c` `#228` Wi-Fi M3 唤醒等待 + `#229` `kernel_stack_pages=2`；子模块：`ShengUfs @ 6b58f0bb`［补回误丢的 PR #22 `4d086a9f` 非递归 PRDT + `1157f08` + 8×32M DPU + `kUfsWbDefaultEnabled=false`］、`QcomDwc3 @ 3f90727d`［PR #3］、`Ath12kWifi @ ae131dd5`［避开 PR #23 `wmi.c:6349` UAF 并保留 AWDL MAC 轮换修复］、`QcaBluetooth @ 2e10ce0c`、`QcomIris @ 0fe88e30`）。

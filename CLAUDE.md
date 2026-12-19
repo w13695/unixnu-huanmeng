@@ -22,7 +22,7 @@
 
 ## 分支
 
-- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；六个检出里跟随上游活跃分支（`UniXNU`/`UniXNU-sheng`/`UniXNU-sm8550-common`/`LLM-Docs` 为 `main`，固件仓库 `uefi-sheng` 为 `sheng`，原生图形仓库 `NativeMetal` 直接使用单一检出 `local/integration-20261202-2077`［基于 `upstream/2077`，不再单开 `NativeMetal-integration` 工作树］；`LLM-Docs` 保持零本地提交以便直接 `git fetch upstream && git rebase`，提文档 PR 时在 `LLM-Docs-pr-<主题>` 工作树从 `upstream/main` 开 `docs/…` 分支）。
+- 工作在 `main` 上推进（用户 2026-11-17 的要求）。本仓库就是 `main`；六个检出里跟随上游活跃分支（`UniXNU`/`UniXNU-sheng`/`UniXNU-sm8550-common`/`LLM-Docs` 为 `main`，固件仓库 `uefi-sheng` 为 `sheng`，原生图形仓库 `NativeMetal` 当前检出 `local/latest-upstream-20261219`［基于 `upstream/main` `82c2454f`；旧 `local/integration-20261202-2077` 与各仓 `backup/pre-switch-20261219` 留作回滚基线］；`LLM-Docs` 保持零本地提交以便直接 `git fetch upstream && git rebase`，提文档 PR 时在 `LLM-Docs-pr-<主题>` 工作树从 `upstream/main` 开 `docs/…` 分支）。
 - 检出里的本地 `main` ＝ `upstream/main` ＋ 还没进上游的提交（等合并的修复、只属于这台 12 GiB 机器的设置）。上游前进后 `git fetch upstream`，再 `git rebase --autostash upstream/main` 把这几个提交重放上去；已经被上游收了的提交用上游的版本，重放时丢掉。本地 `main` 不推到 fork 的 `main`。
 - 给上游的 PR 需要单独的分支：从最新的 `upstream/main` 开 `fix/…`、`feat/…`、`docs/…`，只带这一项改动，在 `<仓库>-pr-<主题>` 工作树里做（本仓库已忽略这类目录）。说明里不写本地的分支名和镜像名（`cd17` 之类）。
 - 只属于这台机器的内容不提 PR：`board.toml` 的 12 GiB 设置、9 GiB 窗口相关的补丁和子模块指针、本机的镜像工具、本仓库里的文档。
