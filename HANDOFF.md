@@ -2,7 +2,7 @@
 
 更新于：2026-12-20
 
-### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer` 漏合 `572de0f`），上游 9+1 PR 已合入（`GopFramebuffer cbc3217` / `ShengDp 2fc5061` 主机全绿，`Not run on hardware`）
+### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer#20` 已开 PR、`LLM-Docs#13` 已更新、v2 12 GiB 更新包通过反汇编与校验，`Not run on hardware`）
 
 - **实机 A/B 根因闭环（`sleep-bt-dp-12g-20261220`，16 KiB CPU / 4 KiB GPU，3 份 `kern.unixnu_prev_log` 均为 `msg_mode=1` 无 panic 硬复位）**：
   - `untagged-13502005`（Boot 1）：Idle Sleep `ON_STATE->ON_STATE (f->9)` DarkWake 触发全套 quiesce（Wi-Fi 进 M3、`DISP_CC` 门控），随后 `ON_STATE->SLEEP_STATE (9->0)` 在 `1810.636` 截断复位。
@@ -14,16 +14,33 @@
     - `sleep_psci=0x40000004 wifi_sleep_off=2 panel_bias_sleep=1 disp_standby=0` → **正常合盖唤醒**；
     - `sleep_psci=0x40000004 wifi_sleep_off=2 panel_bias_sleep=1 disp_standby=2`（不关 `DISP_CC` 时钟，仅 DCS 软待机）→ **正常开合盖看到登录界面**。
 - **精确代码根因**：`UniXNU-sheng @ f10a096`（及已合入 `UniXNU-sheng#224`）将 `sheng_display_standby_wait_awake()` 改为 `bool` 并在 `inSystemSleep=1` / `DISP_CC` 关时钟期间返回 `false`，但 `UniXNU/GopFramebuffer` `origin/main`（`53f49cd`）与本地 `d8b10a2` 仍声明为 `void` 并忽略返回值，合盖瞬间 WindowServer 迟到帧向已关时钟的 `DISP_CC` 写 DPU MMIO，立即触发硬件复位直进引导（快于 `BootLog` 2 s 刷盘窗口）。另外 `BootLog.c:2945-2948` 在未开 `log-sys=1` 时会过滤掉 `SL` / `K` / `L` / `B` 行（三份 `log.bin` 均无 `SL st=`）。
-- **DarkWake 审计**：已检查 `ShengSleep.cpp` 全部 11 个 quiesce 钩子（`keyboard`、`audio`、`bt`、`gpu`、`cpufreq`、`awdl`、`wifi`、`dp`、`display_standby`、`battery`、`sleep_system`），重复进入 `WillSleep` 均为幂等；`ON_STATE->ON_STATE (f->9)` 触发 `WillSleep` 为 macOS 标准 DarkWake 行为，未做推测性改动，待合入 `GopFramebuffer` 守卫后实机复测 Idle Sleep。
-- **本地修复与主机测试（均已提交本地，未推送 / 未开 PR / 未重编，`Not run on hardware`）**：
-  - `GopFramebuffer-pr-wait-awake-sleep-guard`（分支 `fix/wait-awake-sleep-mmio-guard`，`cbc3217`，基于 `origin/main 53f49cd`）及 `UniXNU/drivers/GopFramebuffer`（分支 `local/wait-awake-sleep-guard`，`0bf473b`，基于 `d8b10a2`，内容与 `53f49cd` 零差异）：补回 `bool sheng_display_standby_wait_awake(void)` 与 `waitDisplayAwake()`，守卫 `flipStagedNow()`、`stop()`、空帧 `directToBoot()`、直接槽位 `flip()` 与 GPU 回退 `directToBoot()`；`Test/check-scaled-swap.py` 补齐 `#19` UBWC 桩并新增直接槽位/空帧休眠跳帧验证。两树 `check-scaled-swap.py` / `check-color-matrix.py` / `check-console-handoff.py` / `check-fence-wait.py` 全部 **PASS**。
-  - `UniXNU-sheng`（`main`，`2fc5061`）：`ShengDp.cpp` `dpWorker` 在 `sheng_display_standby_wait_awake()` 返回 `false` 时重挂 `wakePending` 并休眠重试；`check-sheng-dp-host.py`（220×2）、`check-display-standby-host.py`（212×2）、`check-panel-power-host.py`（221×2）、`check-sheng-sleep-host.py`（467）、`check-log-formats.py`（148）全部 **PASS**。
-- **上游 PR 实时状态（`gh` 核验于 2026-12-20 01:57 CST）**：
+- **DarkWake 审计**：已检查 `ShengSleep.cpp` 全部 11 个 quiesce 钩子（`keyboard`、`audio`、`bt`、`gpu`、`cpufreq`、`awdl`、`wifi`、`dp`、`display_standby`、`battery`、`sleep_system`），重复进入 `WillSleep` 均为幂等；`ON_STATE->ON_STATE (f->9)` 触发 `WillSleep` 为 macOS 标准 DarkWake 行为，未做推测性改动，待上机复测 Idle Sleep。
+- **代码修复、PR 与主机测试（`Not run on hardware`）**：
+  - **`UniXNU/GopFramebuffer#20`**（https://github.com/UniXNU/GopFramebuffer/pull/20 ，`OPEN`，`fix/wait-awake-sleep-mmio-guard` @ `cbc321775f68e392fa2cdb70bd9c7fcf2a9e085c`，基于 `origin/main 53f49cd`）；本地子模块 `UniXNU/drivers/GopFramebuffer`（`local/wait-awake-sleep-guard` @ `0bf473b`）与 `UniXNU` `main` @ `7ad33d48`（本地未推，钉住 `0bf473b`）。补回 `bool sheng_display_standby_wait_awake(void)` 与 `waitDisplayAwake()`，守卫 `flipStagedNow()`、`stop()`、空帧 `directToBoot()`、直接槽位 `flip()` 与 GPU 回退 `directToBoot()`；`Test/check-scaled-swap.py` 补齐 `#19` UBWC 桩并新增直接槽位/空帧休眠跳帧验证。两树 `check-scaled-swap.py` / `check-color-matrix.py` / `check-console-handoff.py` / `check-fence-wait.py` 全部 **PASS**。
+  - **`UniXNU/LLM-Docs#13`**（https://github.com/UniXNU/LLM-Docs/pull/13 ，`OPEN`，已推 `docs/sheng-dp-nativemetal-16k-sync` @ `5cb34b62e2afd7579d07cb187d460f96bd3e4a90` 并留言 https://github.com/UniXNU/LLM-Docs/pull/13#issuecomment-7872064127 关联 `GopFramebuffer#20`）。
+  - `UniXNU-sheng`（`main` @ `2fc5061`，本地未推，未开 PR）：`ShengDp.cpp` `dpWorker` 在 `sheng_display_standby_wait_awake()` 返回 `false` 时重挂 `wakePending` 并休眠重试；`check-sheng-dp-host.py`（220×2）、`check-display-standby-host.py`（212×2）、`check-panel-power-host.py`（221×2）、`check-sheng-sleep-host.py`（467）、`check-log-formats.py`（148）全部 **PASS**。
+- **12 GiB RELEASE 构建与打包（v1 拦截 → v2 全部通过，`Not run on hardware`）**：
+  - **v1 拦截**：首次构建（`boot.img` `32b87644...`、`kernel.macho` `287ddf8e...`）被反汇编审计拦下——`./unixnu release` 的 `== submodules` 把未钉进 `UniXNU` 的 `drivers/GopFramebuffer` 重置回了 `d8b10a2`（`NativeLegacyDisplay` 缺 `tbz/cbz w0`）。已在 `UniXNU` 提交 `7ad33d48` 钉住 `0bf473b` 后清中间产物重编 v2。
+  - **v2 构建元组**：`UniXNU @ 7ad33d48521d`（`GopFramebuffer @ 0bf473b1`）、`UniXNU-sheng @ 2fc506120a0a`、`uefi-sheng @ a4486991a00e`（`SHENG_RAM_GB=12` → `RELEASE_CLANGPDB` `SHENG_12GB_MEMORY_MAP=1`: `208` 文件，`8GB`: `0`）；构建日志 `/Volumes/UniXNUBuild/sheng-macos27-sleep-disp3-fix-12g-20261220/release-build-v2.log`（exit `0`，`4m19s`）。
+  - **反汇编审计（编译 `.o` 与封包 `kernel.macho` 双重确认）**：**10/10** 处 `BL _sheng_display_standby_wait_awake` 全部按 `w0` 分支守卫（`tbz/cbz w0` 或 `mov x8, x0; tbz w8`）：`NativeLegacyDisplay` **5/5**（`opaque411_228909` 3 处、`flipStagedNow` 1 处、`stop` lambda 1 处）、`ShengDp` `dpWorker` **1/1**、`ShengExternalDisplay` **4/4**（`setPowerState`、`opaque291_220910`、`opaque411_228909`、`dpHotplugCallback` lambda）。
+  - **双系统更新包**：`/Volumes/12873/sharkywoa_work/macos-27-stage-sleep-disp3-fix-12g-20261220/`（已覆写 v1；`SHA256SUMS.txt` **17/17 OK**；`1-Update-MacOS-Payloads-sleep-disp3-fix-12g-20261220.bat` strict CRLF、`GPU_SIZE=15074000`、`FW_SIZE=82524`；保留 `unixnu.toml` 与 Windows 11）。未触碰 `macos-27-stage-sleep-bt-dp-12g-20261220`、`macos-27-stage-latest-upstream-dp-12g` 或平板。
+  - **离线审计与关键 SHA-256**：
+    - `fastboot/boot-12gb.img`（`70,270,976 B`，`ANDROID!` header v4）：`f897064c45acd0a2919d79f82efad95257014943e395b8df7292eb2c7231de6e`
+    - `payload.img`（`268,435,456 B`）：`48075fd4ccc52f86f4d501133e67897fdf7f0b446e3f0107dc81f21bc2552fdc`
+    - `kernel.macho`（unsealed，`146,833,408 B`）：`9cda0128c2d1e6a81c33cdc09ec7e68f2a6fc55bb62688cad172f90c38686d8a`
+    - `EFI/UniXNU/Payloads/kernel.macho`（sealed，`146,833,408 B`，`0xfeedfacf`）：`f2ee04a307beb1d4eb78a854cbcfc07c311f26381f26f72e1598d125e138b7a8`
+    - `EFI/UniXNU/Payloads/kernel.macho.gpuaddon`（`NGPUADD2`，`15,074,000 B`，`332` `.nmir3`）：`ea70c63ea8c17a6f81e0f9771dded93a73750d9a8765a1133076115312362a50`
+    - `EFI/UniXNU/Payloads/kernel.macho.trustcache`（`451,772 B`）：`9de07c25779e3b4454d0a4c2702a81c1321793ed12e8b1e923eaa5bd71d251c0`
+    - `EFI/UniXNU/Payloads/kernel.macho.crypto-hmac.json`（`344 B`）：`5e947f0f18efdefabd3381ddf6ca4849dde8af0f4d27892c6b7185d6b21da298`
+    - `EFI/UniXNU/Payloads/kernel.macho.adt`（`19,272 B`，仅 `[520..775]` 256 B random-seed 差异、3/3 UUID 一致）：`910a9605a37cce4ba08afc2cc73332bbab36784e23334617c13d3adc54195823`
+    - `vroot`（`1,712 B`）、`scratch-data.img`（`21,508,256 B`）、`wn8030_mcu.bin`（`82,524 B`）均与 `sleep-bt-dp-12g-20261220` 字节一致；`kernel_command_line` 含 `dp=3`、`dpu-ubwc=2`、`vm_compression_limit=163840` 且无 `data-reset=`。
+    - 构建卷恢复并校验：`diskutil verifyVolume /Volumes/UniXNUBuild` `File system check exit code is 0`（已重新挂载可读写）。
+- **上游 PR 实时状态（`gh` 核验于 2026-12-20）**：
   - **已全部合入（2026-12-19）**：`NativeMetal#81`（`db624fa1`）、`QcomDwc3#3`（`094920db`）、`GopFramebuffer#19`（`8bb92fc1`）、`GopFramebuffer#18`（`53f49cd5`）、`ArmCpu#14`（`13a27d44`）、`ShengUfs#21`（`d9cdb02c`）、`AppleKeyStoreState#4`（`22556aee`）、`UniXNU#398`（`0cae3a4b`）、`UniXNU-sheng#224`（`fae2ec7b`）、`UniXNU-sheng#222`（`9da7713b`）、`UniXNU-sheng#221`（`532d4a8c`）。
   - **已关闭**：`UniXNU#334`、`#354`、`#400`；`UniXNU-sheng#109`–`#112`、`#174`、`#179`、`#223`；`Adreno740#33`、`#34`。
-  - **仍打开（3 个）**：`UniXNU#399`（Ready，Music 音频重启后恢复，Music 视频待查 `ExternalProtectionStatusChanged [Video = Protected]`）、`NativeMetal#83`（Draft）、`LLM-Docs#13`（Ready，本地工作树已更新待推送）。
+  - **仍打开（4 个）**：`GopFramebuffer#20`（Ready，新开）、`LLM-Docs#13`（Ready，已更新并留言）、`UniXNU#399`（Ready，Music 音频重启后恢复，Music 视频待查 `ExternalProtectionStatusChanged [Video = Protected]`）、`NativeMetal#83`（Draft）。
 - **查重**：查过 `UniXNU/GopFramebuffer` `origin/main`（`53f49cd`）与 PR 列表（`#1`–`#19`）及 `gh search prs --owner UniXNU "wait_awake"`，上游没有 `bool sheng_display_standby_wait_awake()` 守卫。
-- **下一步（待用户批准）**：① 推送 `GopFramebuffer` `fix/wait-awake-sleep-mmio-guard`（`cbc3217`）开新 PR；② 推送 `LLM-Docs#13` 更新；③ 挂载 `/Volumes/12873/UniXNU-build.sparsebundle` 重编 12 GiB 镜像验证 `disp_standby=3` 合盖唤醒及 Idle Sleep + DarkWake；④ 按需继续排查 Music 视频播放与提 `ShengDp.cpp` `2fc5061` PR。
+- **下一步**：① 用户在 Windows 11 管理员运行 `1-Update-MacOS-Payloads-sleep-disp3-fix-12g-20261220.bat` 并清除临时 `disp_standby=0/2` / `sleep_psci=0` 覆盖，上机验收默认 `disp_standby=3` 合盖/开盖及 Idle Sleep/DarkWake（`Not run on hardware`）；② 按用户选择决定是否为 `ShengDp.cpp` `2fc5061` 提 PR 及继续排查 `UniXNU#399` Music 视频播放。
 
 ### 0-sleep-bt-wake-20261219. 深睡/蓝牙/暗屏防打断/唤醒与能耗优化合入 `UniXNU-sheng/main`（主机全绿，`Not run on hardware`）
 
