@@ -2,6 +2,40 @@
 
 更新于：2026-12-19
 
+### 0-sleep-bt-wake-20261219. 深睡/蓝牙/暗屏防打断/唤醒与能耗优化合入 `UniXNU-sheng/main`（主机全绿，`Not run on hardware`）
+
+- **依据**：用户批准方案 [plan_sleep_bt_wake_20261219.md](file:///Users/huanmeng/.gemini/antigravity/brain/6d93608b-1f71-4428-afe4-3579831a965e/plan_sleep_bt_wake_20261219.md) 及 4 项决策（默认 `platform-sleep-psci=0x40000004` / `wifi-sleep-off=2` / `panel-bias-sleep=1` 且 `kern.unixnu_sleep_system=0` 显式 opt-in；并入 `b00b4d3`+`b713d0b` GPU ACD AOSS QMP 通知与重试；并入 `bb053fc` 睡眠/息屏清理充电旁路；默认 `bright_save=3`）。
+- **已提交至 `UniXNU-sheng/main`（基于 `7beb755`，7 个独立提交，零 AI 署名、未 push、保留 9 个本地策略文件与 `drivers/Ath12kWifi` 不动）**：
+  1. `436fec7` `feat(wifi): port PCIe0 L2 sleep teardown and T_PVPERL wake wait`（保留 PR `#228` M3 唤醒等待及 `sheng_wifi_sleep_stats[4..5]`）。
+  2. `f10a096` `fix(display): harden panel cold-init recovery and fix wait_awake bool ABI`（将 `sheng_display_standby_wait_awake()` 由 `void` 改为 `bool`，修复与 `ShengDp.cpp` / `ShengExternalDisplay.cpp` 的 ABI 不匹配；保留 DP 守卫）。
+  3. `4efb6d4` `feat(cpufreq): port bright_save=3 burst filter default and disable telemetry daemons`（保留 `main` 的 `native_external_display_active` 合盖逻辑及 `uiDeadlineBoost`；`bright_save=3` 默认开启，新增 `desktop-compose-save` / `desktop-state` / `idle-burst` 测试）。
+  4. `7de6f7f` `feat(power): port AOSS QMP GPU ACD notice with retry and battery sleep bypass clear`（`QcomQmpRequest` + 5× `-60` 重试；16 条 GLINK intent；`sheng_battery_thermal_bypass_update_ex`）。
+  5. `32cdae2` `fix(bluetooth): recover from DarkWake sleep lock and add respawn grace window`（未改 `drivers/QcaBluetooth` 子模块；新增 `BluetoothSleepPolicy.h` 与 2000 ms 唤醒宽限窗口及 1 次有界重初始化恢复）。
+  6. `d55d44a` `fix(input): allow dim/WillSleep cancel, release cover keys, and guard power-key hold`（`wn8030_allow_user_activity` / `wn8030_user_activity_interval_ms` 250 ms 暗屏/入睡取消间隔、皮套键盘按键释放、睡态电源键免 420 ms 长按延迟）。
+  7. `4263a9c` `feat(sleep): port ShengSleepSystem, sleep defaults, and wire subsystem diagnostics`（`ShengSleepSystem.{h,cpp}`、`QcomRpmh` `set_request`/`invalidate`、`VideoProbe`/`CpuFreqProbe` 睡眠投票、`BootDiagExport.c` 诊断行与 `kern.unixnu_sleep_system`、`WillSleep`/`WillNotSleep`/`WillPowerOn`/`HasPoweredOn` 毫秒日志）。
+- **主机测试（本回合全部实跑通过，ASan/UBSan）**：
+  - `check-sleep-system-host.py`：`259 checks PASS` + `sleep system wiring: PASS`
+  - `check-sheng-sleep-host.py`：`467 checks PASS`
+  - `check-wifi-sleep-link-host.py`：`51 checks PASS` + `wifi sleep link wiring: PASS`
+  - `check-display-standby-host.py`：`cc: 212 checks PASS`, `c++: 212 checks PASS`
+  - `check-panel-power-host.py`：`cc: 221 checks PASS`, `c++: 221 checks PASS` + `panel power wiring: PASS`
+  - `check-bluetooth-sleep-policy-host.py`：`cc: 29 checks PASS`, `c++: 29 checks PASS`
+  - `check-cpufreq-snapshot-host.py`：28/28 场景 PASS（含 `bright-idle-l3` 固定 B1 `bright_save=1` 验证与默认 `bright_save=3` 全量验证）+ LUT decoder ABI v2 PASS
+  - `check-adsp-host.py`：`4197 checks PASS`（含 `test_qmp_request`）
+  - `check-thermal-policy-host.py`：PASS（含 `sheng_battery_thermal_bypass_update_ex`）
+  - `check-wn8030-host.py`：`99 chunks, 49756 code bytes` + `2860 checks PASS`
+  - `check-log-formats.py`：`148 IOLog calls pass a literal format`
+  - `check-boot-watchdog-policy.py`：PASS
+  - `check-battery-host.py`：`16073 checks (+ 25 ShengBattery.cpp contract checks)` PASS
+  - `check-gpu-power-host.py`：PASS
+  - `check-sheng-dp-host.py`：`cc/c++: 220 checks` PASS
+  - `check-wifi-link-host.py`：PASS
+  - 未运行：`check-bluetooth-board.py`（依赖外置盘构建树 `IOPlatformExpert.cpo.json`）；`check-touch-host.py`（脚本按相对路径查找 `UniXNU-sheng/drivers/QcomGeniSpi`，实际在 `UniXNU/drivers/QcomGeniSpi`）。
+- **DP 实机只读排查（当前平板所跑旧镜像 `latest-upstream-dp-12g`）**：
+  - 读到 `kern.unixnu_dp_status: dp en=1(lvl=3) stage=2 alt=1(62) active=0 lanes=0 rev=0 hpd=0 pin=0 mux=0 svid=0xff01`；`ShengExternalDisplay` 已注册匹配，`AppleDisplay=0`；随后第二次只读 SSH（`log show` / `ioreg -r -c ShengExternalDisplay`）超时（平板疑似进入睡眠）。
+  - 解释：`alt=1(62)` 与 `svid=0xff01` 说明 PMIC GLINK owner `32780` 消息已进入 `sheng_dp_altmode_receive()`，但最新解码事件 `mux=0, pin=0, hpd=0` 导致 `sheng_dp_altmode_is_dp_active()` 返回 `0` 停留在 `stage=2`（当前运行镜像同时仍存在 `sheng_display_standby_wait_awake` `void`/`bool` ABI 不匹配与 4 条 GLINK intent 限制）。待平板保持唤醒且插着 DP 线时再做一次只读日志采样核实。
+- **构建就绪度与下一步**：外置盘 `/Volumes/12873` 与 `/Volumes/UniXNUBuild` 当前未挂载（`/Volumes/` 仅 `Macintosh HD`），暂未执行 12 GiB 重构构建；硬件状态 `Not run on hardware`。接回外置盘后执行 `--os macos-27` 12 GiB 构建与 `SHA256SUMS.txt` 校验，再经用户当次同意上机做睡醒/蓝牙/暗屏防打断/DP A/B 验证。
+
 ### 0-latest-upstream-dp-12g-20261219. `codex/latest-upstream-20261219` 追齐主线 + 5 项本地功能补回 + 12 GiB 构建与打包（`Not run on hardware`）
 
 - **主线检出已切换（2026-12-19 22:53）**：已将根目录下 5 个开发主检出（及全部子模块）切换至下方最新构建提交，所有切换前 HEAD 均保留 `backup/pre-switch-20261219` 回滚分支（`NativeMetal` 新建 `local/latest-upstream-20261219`，原 `local/integration-20261202-2077 @ 0758560` 保持不动）：
