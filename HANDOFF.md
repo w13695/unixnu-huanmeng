@@ -2,9 +2,27 @@
 
 更新于：2026-12-20
 
-### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer#20` 已开 PR、`LLM-Docs#13` 已更新、用户实机确认合盖睡眠与开盖唤醒正常回桌面）
+### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer#20` 与 `LLM-Docs#13` 已补实机闭环数据；`ShengDp` 重试 PR 已就绪待推送；Music 视频根因已定位）
 
-- **用户实机验证（2026-12-20 03:18 CST，`sleep-disp3-fix-12g-20261220`）**：用户确认“正常合盖睡眠，开盖唤醒，当前亮屏在桌面”（尚未只读拉取本次 boot 的 `sysctl` 与 `log.bin` 复核实时 `disp_standby` / `sleep_psci` / `wifi_sleep_off` / `panel_bias_sleep` / `kern.unixnu_prev_log` 与 Idle Sleep/DarkWake 计数）。
+- **用户实机验证 + 只读 SSH 全量遥测核验（2026-12-20，`sleep-disp3-fix-12g-20261220`）**：
+  - 用户确认“正常合盖睡眠，开盖唤醒，当前亮屏在桌面”。
+  - 只读 SSH 复核（`up 21 mins`，`hw.pagesize=16384`，`vm.pagesize=16384`）：`kern.bootargs` 确认 `disp-standby=3`、`dp=3`、`vm_compression_limit=163840`、`armcpu-psci-idle=4`、`native-ufs-ah8=15`、`wifi-aspm=1`、`dpu-vblank=1`、`diag=1`（无 `data-reset=` / 无临时 `disp-standby=0/2` / 无 `sleep-psci=0`）；live `sysctl`：`kern.unixnu_disp_standby=3`、`kern.unixnu_panel_bias_sleep=1`、`kern.unixnu_panel_off_park=1`、`kern.unixnu_wifi_sleep_off=2`、`kern.unixnu_sleep_psci=1073741828`（`0x40000004`）、`kern.unixnu_sleep_system=0`。
+  - `pmset -g log`：`Clamshell Sleep` 82 s → `DarkWake to FullWake`（`WakeTime: 0.355 sec`），`WindowServer` PID `175` 全程存活（`20:51`）。
+  - `kern.unixnu_disp_diag`（2 轮睡醒，含 1 次合盖 + 1 次电源键）：`[sleep] stage=2 sleeps=2 lid=1 pwr=1 will=2 woke=2`、`[sleep psci] state=0x40000004 att=2 pd=2 inl=0 err=0 rc=0 tick_refused=0`、`[disp pm] fsm=0 gated=0 slp=3 wk=3 dcs=200/0 intf_f=0/0 clk=30/30/0 to=0 err=0 dcs_us=149 wk_ms=143`、`[panel power] en=1 cuts=2 cold_ups=2 inits=2 init_fail=0`、`[wifi sleep] en=2 off=2 on=2 m3=2 m3_last=0`、`[bluetooth sleep] q=2 r=2 fb=0 dw=2 cd=0 rec=0 st=2`、`[touch] st=4 fr=83212 err=0 wake=3/0/3/3 rc=0`。外接 DP 插拔/合盖主屏切换尚未在本构建复测。
+  - **已同步上游留言**：`GopFramebuffer#20`（https://github.com/UniXNU/GopFramebuffer/pull/20#issuecomment-7873248342 ）与 `LLM-Docs#13`（https://github.com/UniXNU/LLM-Docs/pull/13#issuecomment-7873248690 ）。
+- **`ShengDp.cpp` `dpWorker` `wait_awake` 重试 PR 工作树就绪（本地已过 `porting-record`，未推送 / 未开 PR）**：
+  - 工作树 `UniXNU-sheng-pr-dpworker-wait-awake`，分支 `fix/dpworker-wait-awake-retry`（基线 `upstream/main 79050c5`，已包含 `#232`/`#233`/`#234`）。
+  - 提交：`9879d02a45d9bd7fe4d5caadb501594417665911`（`package/ShengDp.cpp` +7/-1）+ `826b27f`（`docs(porting):` 更新 `porting.toml` `display` 区域证据）。
+  - 验证：`check-sheng-dp-host.py`（208×2 + wiring）、`check-display-standby-host.py`（212×2）、`check-panel-power-host.py`（221×2）、`check-sheng-sleep-host.py`（467）、`check-log-formats.py`（154）、`porting-record.py check --device UniXNU-sheng-pr-dpworker-wait-awake --base upstream/main`（`sheng: 18 structured areas checked`，exit 0）。
+- **Music 视频无法播放根因定位（`UniXNU#399` 旁注，与 `#399` 本身 3 项已验修复独立）**：
+  - **现场日志证据**（2026-12-19 08:41:07..10 `Music[924]`）：`play> select> forcing SNPlayer for video` → `ExternalProtectionStatusChanged [Video = Protected]` → `08:41:10.831` `FairPlay backend failed for 1700421442 (fmp4_init_parse_failed); falling back to Widevine EME+MSE backend for this session`。
+  - **源码级根因**：
+    1. `UniXNU/scripts/music-bridge/MusicBridge.mm:802-830`（`resolveBridgedAdamID`）未区分视频与纯音频，把 Music Video 的 HLS 同样替换成静音音频 WAV；
+    2. `UniXNU/scripts/music-bridge/MusicFairPlayController.mm:726` 在 `#EXT-X-MEDIA:TYPE=AUDIO` 设了 `v.isAudioMedia = true`，但 `selectBestM3u8Variant()`（`:817-856`）**完全未使用 `isAudioMedia`**，且 `:834` 把所有非 Atmos/非 ALAC 变体（含视频 `#EXT-X-STREAM-INF`）都标成 `isAac = true`，按带宽选中了视频轨；
+    3. `parseFmp4InitSegment()`（`:858-952`）仅解析音频 box（`enca`/`mp4a`/`alac`/`ec-3`/`ac-3`），遇到视频 init segment 即报 `fmp4_init_parse_failed`，且 `:1219` 将其归为会话级致命错误，触发 `tryFallbackFairPlayToWidevine()`（`MusicBridge.mm:1571-1575`）污染整个 `Music.app` 会话；
+    4. **视频画面本身尚未实现**：`MusicBridge` 仅含纯音频 `AVSampleBufferAudioRenderer` 与 `kKdFlagsAudioSampleAes = 1u`（尚未验证 `libCoreLSKD.so` 是否支持视频解密 flags）；若放行给原生 `AVPlayer` 则因缺 Apple SEP 命中 `-42966`（与 `TV.app` 同因）。
+  - **查重**：查过 `UniXNU/LLM-Docs` `upstream/main`、`CrossDarwin` 及 `gh search prs/issues --owner UniXNU`（`protectionBits`、`ExternalProtection`、`music video`、`KDDecrypt`），没有现成视频修复。
+  - **后续待选**：① 推送并开 `ShengDp` `dpWorker` 重试 PR（同步 `LLM-Docs`）；② 低风险修复 `MusicFairPlayController.mm`（`selectBestM3u8Variant` 优先/限定 `isAudioMedia` 且排除视频编解码，`fmp4_init_parse_failed` 不触发整会话回退 Widevine，保留音频轨播放与会话不被污染）；③ 如需真正显示 MV 画面，单独立项验证 `libCoreLSKD.so` 视频解密与 `AVSampleBufferDisplayLayer` 集成。
 
 - **实机 A/B 根因闭环（`sleep-bt-dp-12g-20261220`，16 KiB CPU / 4 KiB GPU，3 份 `kern.unixnu_prev_log` 均为 `msg_mode=1` 无 panic 硬复位）**：
   - `untagged-13502005`（Boot 1）：Idle Sleep `ON_STATE->ON_STATE (f->9)` DarkWake 触发全套 quiesce（Wi-Fi 进 M3、`DISP_CC` 门控），随后 `ON_STATE->SLEEP_STATE (9->0)` 在 `1810.636` 截断复位。
@@ -42,7 +60,7 @@
   - **已关闭**：`UniXNU#334`、`#354`、`#400`；`UniXNU-sheng#109`–`#112`、`#174`、`#179`、`#223`；`Adreno740#33`、`#34`。
   - **仍打开（4 个）**：`GopFramebuffer#20`（Ready，新开）、`LLM-Docs#13`（Ready，已更新并留言）、`UniXNU#399`（Ready，Music 音频重启后恢复，Music 视频待查 `ExternalProtectionStatusChanged [Video = Protected]`）、`NativeMetal#83`（Draft）。
 - **查重**：查过 `UniXNU/GopFramebuffer` `origin/main`（`53f49cd`）与 PR 列表（`#1`–`#19`）及 `gh search prs --owner UniXNU "wait_awake"`，上游没有 `bool sheng_display_standby_wait_awake()` 守卫。
-- **下一步**：① 可选只读拉取本次 boot 的 live `sysctl`（确认默认 `disp_standby=3`、`panel_bias_sleep=1`、`wifi_sleep_off=2`、`sleep_psci=0x40000004`）与 `log.bin`，并补测 Idle Sleep/DarkWake 及 DP 插拔/合盖主屏切换；② 待用户确认后在 `GopFramebuffer#20`（及 `LLM-Docs#13`）同步实机验证结果；③ 按用户选择决定是否为 `ShengDp.cpp` `2fc5061` 提上游 PR（提 PR 前须跑 `porting-record.py check`）及继续排查 `UniXNU#399` Music 视频播放。
+- **下一步**：① 等用户授权推送 `UniXNU-sheng-pr-dpworker-wait-awake`（`fix/dpworker-wait-awake-retry`，`9879d02` + `826b27f`）并开 PR（同步 `LLM-Docs`）；② 决定是否实施 `MusicFairPlayController.mm` 的 `isAudioMedia`/视频编解码过滤与防整会话回退低风险修复（MV 画面需单独立项验证 `libCoreLSKD.so` 视频解密 + `AVSampleBufferDisplayLayer`）；③ 按需补测本构建外接 DP 插拔/合盖主屏切换。
 
 ### 0-sleep-bt-wake-20261219. 深睡/蓝牙/暗屏防打断/唤醒与能耗优化合入 `UniXNU-sheng/main`（主机全绿，`Not run on hardware`）
 
