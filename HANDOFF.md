@@ -2,7 +2,9 @@
 
 更新于：2026-12-20
 
-### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer#20` 已开 PR、`LLM-Docs#13` 已更新、v2 12 GiB 更新包通过反汇编与校验，`Not run on hardware`）
+### 0-disp-standby3-lid-reset-20261220. 实机根治 `disp-standby=3` 合盖进引导（`GopFramebuffer#20` 已开 PR、`LLM-Docs#13` 已更新、用户实机确认合盖睡眠与开盖唤醒正常回桌面）
+
+- **用户实机验证（2026-12-20 03:18 CST，`sleep-disp3-fix-12g-20261220`）**：用户确认“正常合盖睡眠，开盖唤醒，当前亮屏在桌面”（尚未只读拉取本次 boot 的 `sysctl` 与 `log.bin` 复核实时 `disp_standby` / `sleep_psci` / `wifi_sleep_off` / `panel_bias_sleep` / `kern.unixnu_prev_log` 与 Idle Sleep/DarkWake 计数）。
 
 - **实机 A/B 根因闭环（`sleep-bt-dp-12g-20261220`，16 KiB CPU / 4 KiB GPU，3 份 `kern.unixnu_prev_log` 均为 `msg_mode=1` 无 panic 硬复位）**：
   - `untagged-13502005`（Boot 1）：Idle Sleep `ON_STATE->ON_STATE (f->9)` DarkWake 触发全套 quiesce（Wi-Fi 进 M3、`DISP_CC` 门控），随后 `ON_STATE->SLEEP_STATE (9->0)` 在 `1810.636` 截断复位。
@@ -40,7 +42,7 @@
   - **已关闭**：`UniXNU#334`、`#354`、`#400`；`UniXNU-sheng#109`–`#112`、`#174`、`#179`、`#223`；`Adreno740#33`、`#34`。
   - **仍打开（4 个）**：`GopFramebuffer#20`（Ready，新开）、`LLM-Docs#13`（Ready，已更新并留言）、`UniXNU#399`（Ready，Music 音频重启后恢复，Music 视频待查 `ExternalProtectionStatusChanged [Video = Protected]`）、`NativeMetal#83`（Draft）。
 - **查重**：查过 `UniXNU/GopFramebuffer` `origin/main`（`53f49cd`）与 PR 列表（`#1`–`#19`）及 `gh search prs --owner UniXNU "wait_awake"`，上游没有 `bool sheng_display_standby_wait_awake()` 守卫。
-- **下一步**：① 用户在 Windows 11 管理员运行 `1-Update-MacOS-Payloads-sleep-disp3-fix-12g-20261220.bat` 并清除临时 `disp_standby=0/2` / `sleep_psci=0` 覆盖，上机验收默认 `disp_standby=3` 合盖/开盖及 Idle Sleep/DarkWake（`Not run on hardware`）；② 按用户选择决定是否为 `ShengDp.cpp` `2fc5061` 提 PR 及继续排查 `UniXNU#399` Music 视频播放。
+- **下一步**：① 可选只读拉取本次 boot 的 live `sysctl`（确认默认 `disp_standby=3`、`panel_bias_sleep=1`、`wifi_sleep_off=2`、`sleep_psci=0x40000004`）与 `log.bin`，并补测 Idle Sleep/DarkWake 及 DP 插拔/合盖主屏切换；② 待用户确认后在 `GopFramebuffer#20`（及 `LLM-Docs#13`）同步实机验证结果；③ 按用户选择决定是否为 `ShengDp.cpp` `2fc5061` 提上游 PR（提 PR 前须跑 `porting-record.py check`）及继续排查 `UniXNU#399` Music 视频播放。
 
 ### 0-sleep-bt-wake-20261219. 深睡/蓝牙/暗屏防打断/唤醒与能耗优化合入 `UniXNU-sheng/main`（主机全绿，`Not run on hardware`）
 
