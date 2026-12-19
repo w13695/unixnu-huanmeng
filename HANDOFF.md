@@ -2,6 +2,28 @@
 
 更新于：2026-12-19
 
+### 0-latest-upstream-dp-12g-20261219. `codex/latest-upstream-20261219` 追齐主线 + 5 项本地功能补回 + 12 GiB 构建与打包（`Not run on hardware`）
+
+- **状态**：所有独立主机测试、12 GiB 构建、离线审计与双系统打包均由 `wave-verifier` 独立核验 PASS；**未触碰平板、基线检出、`cd88dp6-16k`、`cd88dp7-16k` 或旧 8 GiB 构建目录；零 push / 零 PR / 零 AI 署名**。硬件状态：`Not run on hardware`。
+- **最新工作树元组（均在 `codex/latest-upstream-20261219`）**：
+  - `UniXNU-latest-upstream-20261219 @ c3a6cd472da6`（基线 `e7b934c3`；子模块：`AppleKeyStoreState @ 5b99277a`［保留 `4be1a2f7` freestanding 头文件 + 完整 `c4f2f65`/`#4` `-6`/selector 31/OOL `prepare`/`complete`］、`GopFramebuffer @ d8b10a27`［`protectionBits()->0` + UBWC 4.0］、`ArmCpu @ 42a98da3`［`native_external_display_active`］、`XnuPrelink @ 1e1e0f00`［PR #13］、`ArmSmmu4K @ 1ed0093b`［PR #5 + Wave 2B］、`NativeMetal @ caf82f5b`、`Adreno740 @ 0bd6c5e4`、`DarwinBoot @ d4caa2cf`、`SoftwareAES @ 6940b69c`）。
+  - `UniXNU-sheng-latest-upstream-20261219 @ 7beb755a52fb`（追齐上游 `c47c499c` `#228` Wi-Fi M3 唤醒等待 + `#229` `kernel_stack_pages=2`；子模块：`ShengUfs @ 6b58f0bb`［补回误丢的 PR #22 `4d086a9f` 非递归 PRDT + `1157f08` + 8×32M DPU + `kUfsWbDefaultEnabled=false`］、`QcomDwc3 @ 3f90727d`［PR #3］、`Ath12kWifi @ ae131dd5`［避开 PR #23 `wmi.c:6349` UAF 并保留 AWDL MAC 轮换修复］、`QcaBluetooth @ 2e10ce0c`、`QcomIris @ 0fe88e30`）。
+  - `NativeMetal-latest-upstream-20261219 @ caf82f5bcbc3`（基于 `82c2454f` ABI v6 / Cache v12；补齐 PR #81/#83/W1B/W2A 并修复 `sEnable8BitGlobalStore` 丢失 `ACCESS_COHERENT | ACCESS_VOLATILE`、`maybe_log_fc_harvest` 缺失、`ir3_pipeline.cpp` 重复定义/空块与 `MTLForwardProgressUsage` 返回类型）。
+  - `uefi-sheng-latest-upstream-20261219 @ a4486991a00e`（基线 `39e7a6ea`；清掉旧 8 GiB 缓存后以 `SHENG_RAM_GB=12` 重编，确认 `-DSHENG_12GB_MEMORY_MAP=1` = 445、`8GB` = 0）。
+  - `ArmSmmu4K-latest-upstream-20261219 @ 1ed0093b003d`、`ShengUfs-latest-upstream-20261219 @ 6b58f0bb7da0`、`UniXNU-sm8550-common-latest-upstream-20261219 @ 507be685956d`。
+- **5 项本地功能补回与修复**：
+  1. USB-C DP（`dp=3` + `ShengDp*` + `QcomDwc3#3` + 合盖 / WindowServer selector 82 保护）与上游 `dpu-ubwc=2` 共存（`ShengDpu9Backend.cpp` 零改动；`ShengDp.cpp:939` 清除全部 3 位 HBB；`ShengExternalDisplay.cpp` `7beb755a` 内联兼容背景色检查；`kernel_args` = `949 B < 1000 B`）。
+  2. `AppleKeyStoreState` 合并 `4be1a2f7` + `5b99277a`（ASan/UBSan + `-nostdinc++` freestanding PASS）。
+  3. `BootWatchdogPolicy.c` `vmm-hide` 补回 `Weather,WeatherWidget`（`184/255 B`）并保留 `kernel_stack_pages=2`。
+  4. 查明 `e4397da` 撤回 P1 DCVS 是因上游缺 `bright_save`/`burst_filter` 前置符号导致冲突未编过；干净重实现于 `2615fb4`，`gpuRestart()` 零 `gGpuHfiReady` 引用。
+  5. 从 `patches/xnu-12377/series` 移除重复临时绕过 `sheng-tmp-dyld-initial-page-workaround.patch`（`#220`），确认 `xnu-patches.list`（199 项）保留根因修复 `cshash-timebase-fixup-revalidation.patch` 且无 `#220`。
+- **主机测试与离线审计**：`199/199` XNU 补丁 0-fuzz、`test_text_fixup` `11/11`、`XnuPrelink` `71/71`、`SoftwareAES` `2/2`、`DarwinBoot` `7/7`、`ShengUfs` `5/5`+`6/6`、`uefi-sheng` `8/12/16 GiB` ASan+UBSan、`UniXNU-sheng` `19/19` Python + `3/3` C++、`NativeMetal` `cargo test` `131/131` + `pm4_a740_test` + `test_air_v6_unit` `64/64`（ON/OFF 双模式）+ `run_objc_tests.py`（no-AIR & with-AIR 全过）。离线审计：`NGPUADD2` `393/393` zlib / `332/332` `.nmir3`（Cache v12 / ABI v6）、`20/20` Mach-O 16K 签名 + TrustCache 命中、`protectionBits`（slot 367）`mov x0, #0; ret`、`data_volume_uuid` / `vroot` / ADT 芯片号与 `cd88dp7-16k` 一致、`diskutil verifyVolume /Volumes/UniXNUBuild` exit `0`。
+- **构建与打包产物（`Not run on hardware`）**：
+  - 构建输出：`/Volumes/UniXNUBuild/latest-upstream-sheng-macos27-dp-12g-20261219/sheng/macos-27.3-26C5035r/sheng_macos/`
+  - 双系统更新包：`/Volumes/12873/sharkywoa_work/macos-27-stage-latest-upstream-dp-12g/`（`SHA256SUMS.txt` **17/17 OK**；`cd88dp7-16k` **16/16 OK**；`cd88dp6-16k` **16/16 OK**）
+  - 关键 SHA-256：`fastboot/boot-12gb.img`（`70,262,784 B`）`2f2cf131...`、`payload.img`（`268,435,456 B`）`5d8883dd...`、`kernel.macho`（`146,833,408 B`）`b5144dcb...`、`kernel.macho.gpuaddon`（`15,073,944 B`）`e75c0800...`、`kernel.macho.trustcache`（`451,772 B`）`4d876f59...`、`1-Update-MacOS-Payloads-latest-upstream-dp-12g.bat`（strict CRLF，`GPU_SIZE=15073944`，`FW_SIZE=82524`）。
+- **上机前注意**：如用 `fastboot/boot-12gb.img` 测新 12 GiB UEFI，按 Issue #185 须分别验证 `fastboot boot` 与冷启动（先查 `slot-retry-count:a > 4`，获当次同意后执行）；或先通过 Windows 11 管理员运行 `1-Update-MacOS-Payloads-latest-upstream-dp-12g.bat` 走现有 12 GiB 双系统引导。
+
 ### 0-upstream-sync-worktree-20261219. 上游跟踪与本地特性保留同步树已建立
 
 - 根同步 worktree：`../macos_on_mipad6spro-upstream-sync`，分支 `codex/upstream-sync-20261219`，验证记录提交 `803e831`。
