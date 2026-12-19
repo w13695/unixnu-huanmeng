@@ -12,6 +12,13 @@
 - 硬件状态：`Not run on hardware`。外置构建盘未挂载，本轮没有重打 payload，也没有操作平板。
 - 下一步：保持天气/GPU、显示/Wi-Fi、UEFI、SMMU/UFS 分轨。AWDL 主机门禁已通过，仍保持硬件 A/B 单独门控。只有主机门禁通过且获得用户当次同意后，才准备 cold boot / `fastboot boot` A/B。
 
+### 0-latest-upstream-candidates-20261219. 最新主线替换候选已建立
+
+- 六个独立候选 worktree 使用分支 `codex/latest-upstream-20261219`。最新上游基线是 `UniXNU e7b934c3`、`UniXNU-sheng be435395`、`NativeMetal 82c2454f`、`uefi-sheng 39e7a6ea`、`ArmSmmu4K caa70b0`、`ShengUfs 7d6a27c`。候选 HEAD 依次为 `54c926f4`、`9e0b65a5`、`e4e63ae9`、`33a29896`、`1ed0093b`、`e21c2bed`。
+- ArmSmmu4K 和 ShengUfs 以 Wave 2B 完整依赖链 merge。UniXNU、UniXNU-sheng、NativeMetal、uefi-sheng 采用最新上游 base 加本地独有提交 selective replay，等价上游提交跳过，避免把未验证的整仓冲突压成一个 merge。
+- UEFI 8/12/16 GiB、NativeMetal schema/Mesa/C++/Rust、ArmSmmu4K 四组 ASan/UBSan、ShengUfs descriptor/root-path/VerifiedTableCache 主机测试通过。ArmSmmu4K `test_live`/`test_context` 仍缺 source-oracle。硬件、fastboot、cold boot、payload 打包和 push 均未执行。
+- 详细 SHA、worktree 路径、replay 映射和验证结果见同步树 `../macos_on_mipad6spro-upstream-sync` 的 `reports/upstream-sync-20261219/latest-upstream-integration.md`、`manifest/upstream-sync-20261219.json`。原始 dirty 工作树保持原样。
+
 ### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
 
 - **上游 PR 批次（全部零 AI 署名、无本地镜像名、全在独立 `*-pr-*` worktree 验证提交，主工作树零修改）**：
