@@ -1,7 +1,7 @@
 # Phase 0 Read-Only Baseline Freeze & Compatibility-Tuple Manifest
 
-- **Generated (UTC)**: `2026-12-19T03:59:57Z`
-- **Generated (Local)**: `2026-12-19 11:59:57 +0800`
+- **Generated (UTC)**: `2026-12-19T10:20:42Z`
+- **Generated (Local)**: `2026-12-19 18:20:42 +0800`
 - **Generator Script**: [`scripts/freeze-baseline-manifest.py`](../../../scripts/freeze-baseline-manifest.py) (pure Python 3 stdlib; `GIT_OPTIONAL_LOCKS=0`; `PYTHONDONTWRITEBYTECODE=1`)
 - **Mutation Guarantee**: **ZERO** git write operations (`fetch`, `pull`, `merge`, `rebase`, `clean`, `reset`, `cherry-pick`, `worktree add`) executed on any nested repository or submodule; every nested checkout kept 100% untouched.
 - **Hardware Verification Status**: Host-only read-only audit and dry-run (`Not run on hardware`).
@@ -13,13 +13,13 @@
 
 | Field | Value |
 |---|---|
-| **Branch** | `main` (ahead 78) |
-| **HEAD SHA** | `55eb3dc6a209127c06ff554640109b89c64a564a` |
-| **HEAD Commit** | `2026-12-19 11:42:51 +0800` — `docs(plan): add upstream audit, causal isolation, and selective sync design` |
+| **Branch** | `main` (no tracking delta) |
+| **HEAD SHA** | `a33514d1c7d8708ad5731a85083a1e58bed5fcf7` |
+| **HEAD Commit** | `2026-12-19 13:14:24 +0800` — `docs(sync): record 2026-12-19 upstream PR batch and pin cd88dp6-16k across 22 forks` |
 | **Sanitized Remotes** | `origin`: `https://github.com/zus12873/unixnu-huanmeng.git` |
 | **Tracked Diff Status** | `clean` (diff SHA-256: `clean`, `0` B) |
-| **Untracked Files** | `1` (aggregate SHA-256: `a02d839cf539a9384a1ec972d233b4d490d355d7a6c2faacaef91b12ce9097da`; output manifest excluded to avoid circular self-hash) |
-| **Ignored Top-Level Directories** | `50` directories |
+| **Untracked Files** | `0` (aggregate SHA-256: `none`; output manifest excluded to avoid circular self-hash) |
+| **Ignored Top-Level Directories** | `73` directories |
 
 ### 1.1 Root `git diff --stat`
 
@@ -29,15 +29,13 @@
 
 ### 1.2 Root Untracked Files
 
-| Path | Kind | Size (B) | SHA-256 | Note |
-|---|---|---:|---|---|
-| `scripts/freeze-baseline-manifest.py` | `file` | 71932 | `1647717e22837dd6e5e66c79cc97fdad4e9384ce84c2e6465db1ac13f09636e1` |  |
+_None (excluding this manifest file)._
 
 ### 1.3 Ignored Top-Level Directories in `.`
 
 - **6 Primary Nested Checkouts (6)**: `LLM-Docs/`, `NativeMetal/`, `uefi-sheng/`, `UniXNU/`, `UniXNU-sheng/`, `UniXNU-sm8550-common/`
 - **Active Feature Worktree (1)**: `UniXNU-sheng-feat-usbc-dp/`
-- **Other Ignored Feature / PR Worktrees (38)**: `ArmCpu-pr-parked-debugger-wake/`, `ArmCpu-pr-parked-debugger-xcall/`, `ArmCpu-pr-psci-cpu-suspend/`, `ArmCpu-pr-psci-deep-sleep-wait/`, `Ath12kWifi-feat-mhi-m3/`, `Ath12kWifi-pr-awdl-wifi-perf/`, `Ath12kWifi-pr-mhi-m3-sleep/`, `GopFramebuffer-feat-dpu-two-layer/`, `GopFramebuffer-pr-display-standby-and-fixes/`, `GopFramebuffer-pr-hw-vblank-and-retire/`, `LLM-Docs-pr-sheng-a740-standby-ufs-sync/`, `LLM-Docs-pr-sheng-power-vblank-m3-sync/`, `NativeMetal-feat-prof-frame-corr/`, `NativeMetal-pr-a740-perf-and-fixes/`, `QcaBluetooth-pr-wifi-coex/`, `RamBlock-pr-4mib-pipelined-readv/`, `RamBlock-pr-direct-staging-perf/`, `ShengUfs-feat-cold-boot-fallback/`, `ShengUfs-pr-ah8-wbis-readv/`, `ShengUfs-pr-stage1-coherent-ufs/`, `ShengUfs-pr-wifi-cached-dma/`, `UniXNU-feat-dpu-two-layer/`, `UniXNU-pr-airdrop-airplay/`, `UniXNU-pr-macos-perf-vm-locationd/`, `UniXNU-pr-native-multitouch-trackpad/`, `UniXNU-pr-session-restorer/`, `UniXNU-sheng-feat-cpufreq-burst-filter/`, `UniXNU-sheng-feat-dpu-two-layer/`, `UniXNU-sheng-feat-mem-bcm-diag/`, `UniXNU-sheng-feat-panel-bias-sleep/`, `UniXNU-sheng-feat-sleep-system/`, `UniXNU-sheng-feat-wifi-sleep-l2/`, `UniXNU-sheng-pr-battery-bypass/`, `UniXNU-sheng-pr-native-multitouch-trackpad/`, `UniXNU-sheng-pr-power-display-gpu-tuning/`, `UniXNU-sheng-pr-wifi-awdl-perf/`, `workspace-feat-perf-wave0/`, `XnuPrelink-pr-prune-unprelinked-personalities/`
+- **Other Ignored Feature / PR Worktrees (61)**: `AppleKeyStoreState-pr-macos-fixes/`, `ArmCpu-pr-ext-display-idle/`, `ArmCpu-pr-parked-debugger-wake/`, `ArmCpu-pr-parked-debugger-xcall/`, `ArmCpu-pr-psci-cpu-suspend/`, `ArmCpu-pr-psci-deep-sleep-wait/`, `ArmSmmu4K-feat-sync-w2b/`, `Ath12kWifi-feat-mhi-m3/`, `Ath12kWifi-feat-sync-w1c/`, `Ath12kWifi-pr-awdl-wifi-perf/`, `Ath12kWifi-pr-mhi-m3-sleep/`, `GopFramebuffer-feat-dpu-two-layer/`, `GopFramebuffer-pr-display-standby-and-fixes/`, `GopFramebuffer-pr-hw-vblank-and-retire/`, `GopFramebuffer-pr-protection-bits/`, `LLM-Docs-pr-sheng-a740-standby-ufs-sync/`, `LLM-Docs-pr-sheng-dp-nativemetal-16k-sync/`, `LLM-Docs-pr-sheng-power-vblank-m3-sync/`, `NativeMetal-feat-prof-frame-corr/`, `NativeMetal-feat-sync-w1b/`, `NativeMetal-feat-sync-w2a/`, `NativeMetal-pr-a740-hdr-vfx-fixes/`, `NativeMetal-pr-a740-perf-and-fixes/`, `QcaBluetooth-pr-wifi-coex/`, `QcomDwc3-pr-dp-altmode-hooks/`, `RamBlock-pr-4mib-pipelined-readv/`, `RamBlock-pr-direct-staging-perf/`, `ShengUfs-feat-cold-boot-fallback/`, `ShengUfs-feat-sync-w2b/`, `ShengUfs-pr-16k-vroot-align/`, `ShengUfs-pr-ah8-wbis-readv/`, `ShengUfs-pr-stage1-coherent-ufs/`, `ShengUfs-pr-wifi-cached-dma/`, `uefi-sheng-feat-sync-w2a/`, `UniXNU-feat-dpu-two-layer/`, `UniXNU-feat-sync-w1a/`, `UniXNU-feat-sync-w2a/`, `UniXNU-pr-16k-dyld-cs-reval/`, `UniXNU-pr-airdrop-airplay/`, `UniXNU-pr-macos-perf-vm-locationd/`, `UniXNU-pr-macos27-daily-fixes/`, `UniXNU-pr-native-multitouch-trackpad/`, `UniXNU-pr-owner-vg-vfs/`, `UniXNU-pr-session-restorer/`, `UniXNU-sheng-feat-cpufreq-burst-filter/`, `UniXNU-sheng-feat-dpu-two-layer/`, `UniXNU-sheng-feat-mem-bcm-diag/`, `UniXNU-sheng-feat-panel-bias-sleep/`, `UniXNU-sheng-feat-sleep-system/`, `UniXNU-sheng-feat-sync-w1c/`, `UniXNU-sheng-feat-wifi-sleep-l2/`, `UniXNU-sheng-pr-battery-bypass/`, `UniXNU-sheng-pr-clamshell-sel82/`, `UniXNU-sheng-pr-daily-fixes-gpu-guards/`, `UniXNU-sheng-pr-fingerprint-prefpane/`, `UniXNU-sheng-pr-native-multitouch-trackpad/`, `UniXNU-sheng-pr-power-display-gpu-tuning/`, `UniXNU-sheng-pr-usbc-dp/`, `UniXNU-sheng-pr-wifi-awdl-perf/`, `workspace-feat-perf-wave0/`, `XnuPrelink-pr-prune-unprelinked-personalities/`
 - **Local / Tooling / Build-Cache Ignored Dirs (5)** _(names only; private dirs not inspected)_: `.agents/`, `.superpowers/`, `local/`, `out/`, `video/`
 
 ---
@@ -54,7 +52,7 @@
 | `UniXNU-sm8550-common` | `2dc650ca76ae38715cd0712e60a44b14fe251745` | `main` | `origin`: `https://github.com/zus12873/UniXNU-sm8550-common.git`; `upstream`: `https://github.com/UniXNU/UniXNU-sm8550-common.git` | `clean` | `none` | 0 |
 | `NativeMetal` | `075856095fb2deae8e5b3e92da80a7fcae8124ed` | `local/integration-20261202-2077` | `origin`: `https://github.com/zus12873/NativeMetal.git`; `upstream`: `https://github.com/UniXNU/NativeMetal.git` | `clean` | 1 (`077af5ebff96bc0b…`) | 0 |
 | `uefi-sheng` | `ec496e3ff2d4edf7df3fb06800397f44d776820c` | `sheng` | `origin`: `https://github.com/zus12873/uefi-sheng.git`; `upstream`: `https://github.com/UniXNU/uefi-sheng.git` | `clean` | `none` | 6 |
-| `LLM-Docs` | `cc80d23f6779279b3870669be21cc44d2d6ac165` | `main` | `origin`: `https://github.com/zus12873/LLM-Docs.git`; `upstream`: `https://github.com/UniXNU/LLM-Docs.git` | `clean` | `none` | 0 |
+| `LLM-Docs` | `90f1a318c1b2115baa73c440e25f8c87bf5b1868` | `main` | `origin`: `https://github.com/zus12873/LLM-Docs.git`; `upstream`: `https://github.com/UniXNU/LLM-Docs.git` | `clean` | `none` | 0 |
 
 ### 2.2 Submodules by Superproject
 
@@ -239,7 +237,7 @@ Distinguishes live local checkout state from the official registry pin (`1f843ea
 | `UniXNU-sm8550-common` | `2dc650ca76ae` | `2dc650ca76ae` | `507be685956d` | `2dc650ca76ae` | `+0 / -2` |
 | `NativeMetal` | `075856095fb2` | `e6fc48081f8c` | `bb5a94e94368` | `9ab2d5afa41a` | `+13 / -19` |
 | `uefi-sheng` | `ec496e3ff2d4` | `66421cb7bb56` | `39e7a6ea91b8` | `4e782bdcb040` | `+5 / -7` |
-| `LLM-Docs` | `cc80d23f6779` | `cc80d23f6779` | `90f1a318c1b2` | `cc80d23f6779` | `+0 / -5` |
+| `LLM-Docs` | `90f1a318c1b2` | `cc80d23f6779` | `90f1a318c1b2` | `90f1a318c1b2` | `+0 / -0` |
 
 ---
 
@@ -247,7 +245,7 @@ Distinguishes live local checkout state from the official registry pin (`1f843ea
 
 | Tuple Component | Frozen Value |
 |---|---|
-| **Root Workspace SHA / Branch** | `55eb3dc6a209127c06ff554640109b89c64a564a` (`main`) |
+| **Root Workspace SHA / Branch** | `a33514d1c7d8708ad5731a85083a1e58bed5fcf7` (`main`) |
 | **Active Device SHA (`UniXNU-sheng-feat-usbc-dp`)** | `fb566fbbe13c883a67cbafcc6d6af2ec4c962499` (`feat/usbc-dp-external-display`) |
 | **Main Device SHA (`UniXNU-sheng`)** | `84eaf6633dad34b2bd323a31e48c16e6aa3e56e8` (`main`) |
 | **`UniXNU` Core SHA** | `515bde0148763cef6fb0ed3fbbf468613202749d` (`main`) |
@@ -259,8 +257,8 @@ Distinguishes live local checkout state from the official registry pin (`1f843ea
 | **Device Drivers (`Ath12kWifi` / `QcomDwc3` / `ShengUfs`)** | `70c9b342e2d2` / `4d36e0dcb2b5` / `05f05fde03e9` |
 | **`NativeMetal` SHA** | `075856095fb2deae8e5b3e92da80a7fcae8124ed` (`local/integration-20261202-2077`) |
 | **`uefi-sheng` SHA** | `ec496e3ff2d4edf7df3fb06800397f44d776820c` (`sheng`) |
-| **`LLM-Docs` SHA** | `cc80d23f6779279b3870669be21cc44d2d6ac165` (`main`) |
-| **Host OS & Python** | `macOS 27.2.1 26B131` / Python `3.13.11` |
+| **`LLM-Docs` SHA** | `90f1a318c1b2115baa73c440e25f8c87bf5b1868` (`main`) |
+| **Host OS & Python** | `macOS 27.2.1 26B131` / Python `3.14.3` |
 | **Xcode Version (Issue #181)** | `Xcode 27.3 / Build version 27C47` |
 | **Apple Clang Version** | `Apple clang version 21.0.0 (clang-2100.5.3.3)` |
 | **Linker (`ld`) Version (Issue #181)** | `@(#)PROGRAM:ld PROJECT:ld-27200` |
@@ -269,7 +267,7 @@ Distinguishes live local checkout state from the official registry pin (`1f843ea
 | **RAM Target & Window (Issue #185)** | `12 GiB LPDDR5X` (`owned_memory_size=0x240000000`, `owned_memory_floor=0x8C0000000`, `outside_reserved=['0xd0000000:0x14000', '0x880000000:0x280000000']`) |
 | **Boot Mode Discipline (Issue #185)** | Both `fastboot boot` and `cold boot` must be verified and recorded independently (Phase 0: `Not run on hardware`) |
 | **GPU Backend & Track A Guardrails** | `gpu_backend=native` (NativeMetal); Weather freeze issue OPEN — `C4` paused, `--allow-fault` paused; 5 cold + 5 warm + 10 min gate required before Wave 3 |
-| **External Build Storage Status** | `/Volumes/12873`: `mounted`; `UniXNU-build.sparsebundle`: `present`; `/Volumes/UniXNUBuild`: `detached (not attached in read-only Phase 0)` |
+| **External Build Storage Status** | `/Volumes/12873`: `detached`; `UniXNU-build.sparsebundle`: `absent`; `/Volumes/UniXNUBuild`: `detached (not attached in read-only Phase 0)` |
 
 ### 4.1 Frozen Boot Arguments Snapshot (`macos-27.3-26C5035r`)
 
@@ -336,7 +334,7 @@ Distinguishes live local checkout state from the official registry pin (`1f843ea
 - **Read-Only Host Static Scripts (`PYTHONDONTWRITEBYTECODE=1`)**:
   - `UniXNU-sheng-feat-usbc-dp/scripts/check-log-formats.py`: exit `0` — `PASS log formats: 157 IOLog calls pass a literal format`
   - `UniXNU-sheng/scripts/check-log-formats.py`: exit `0` — `PASS log formats: 139 IOLog calls pass a literal format`
-- **External Build Volume Note**: `/Volumes/12873` is mounted and `UniXNU-build.sparsebundle` is present, while `/Volumes/UniXNUBuild` is **detached** (intentionally NOT attached during read-only Phase 0). Full build/payload steps require `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle`.
+- **External Build Volume Note**: `/Volumes/12873` is **detached**; full build/payload steps remain blocked until external disk is attached and `hdiutil attach /Volumes/12873/UniXNU-build.sparsebundle` is run.
 
 ---
 
