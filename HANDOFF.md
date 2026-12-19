@@ -19,7 +19,7 @@
 - UEFI 8/12/16 GiB、NativeMetal schema/Mesa/C++/Rust、ArmSmmu4K 四组 ASan/UBSan、ShengUfs descriptor/root-path/VerifiedTableCache 主机测试通过。ArmSmmu4K `test_live`/`test_context` 仍缺 source-oracle。硬件、fastboot、cold boot、payload 打包和 push 均未执行。
 - 详细 SHA、worktree 路径、replay 映射和验证结果见同步树 `../macos_on_mipad6spro-upstream-sync` 的 `reports/upstream-sync-20261219/latest-upstream-integration.md`、`manifest/upstream-sync-20261219.json`。原始 dirty 工作树保持原样。
 
-### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 5 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
+### 0-upstream-pr-batch-and-personal-sync-20261219. 2026-12-19 上游 PR 批次（8 Ready + 6 Draft + `LLM-Docs#13`）与全 22 仓个人 Fork `cd88dp6-16k` 同步完成
 
 - **上游 PR 批次（全部零 AI 署名、无本地镜像名、全在独立 `*-pr-*` worktree 验证提交，主工作树零修改）**：
   - **Ready for Review（8 代码 PR + 1 文档 PR，均完成主机测试 + 实机验证）**：
@@ -32,9 +32,10 @@
     - [UniXNU/UniXNU-sheng#224](https://github.com/UniXNU/UniXNU-sheng/pull/224)（`e8d501d`，`porting-record` CI PASS）：`Weather,WeatherWidget` `vmm-hide` + `AppPredictionClient` + `KeyStoreProbe` `-6` + 面板冷启唤醒与防抖加固 + PSCI 默认 `0x40000004` + `mem_bcm` 诊断 + GPU IFPC/非 IFPC GX MMIO/IRQ 防护（保持 `gpu-ifpc=0 gpu-acd=0` 时 `RBBM_SW_RESET_CMD` 可用；注：`0081106` `bright_save=3` 与 `17479df` 因耦合已排除的 `bright_save=2` 桌面降频态，暂不并入 Ready PR #224，完整保留于 `huanmeng/main`）。
     - [UniXNU/ShengUfs#21](https://github.com/UniXNU/ShengUfs/pull/21)（`9e9e055`）：16K `configureVerification()` `PAGE_SIZE` 对齐（10 项 C++ ASan/UBSan + 14/14 描述符校验 PASS）。
     - [UniXNU/LLM-Docs#13](https://github.com/UniXNU/LLM-Docs/pull/13)（`754bc53`）：中英双语同步记录上述全部 GPU/显示/16K PR、更新 `Adreno740#33` 关闭状态与新增负结果，并已回链至 `NativeMetal#81`、`GopFramebuffer#18`、`UniXNU-sheng#221/#222/#224`。
-  - **Draft PRs（5 个，主机测试全过，`Not run on hardware`）**：
+  - **Draft PRs（6 个，主机测试全过，`Not run on hardware` / 未做独立实机因果 A/B）**：
     - 合盖外屏算力保持与 `protectionBits() -> 0` 三仓联动：[UniXNU/GopFramebuffer#18](https://github.com/UniXNU/GopFramebuffer/pull/18)（`da567c5`）、[UniXNU/ArmCpu#14](https://github.com/UniXNU/ArmCpu/pull/14)（`42a98da`）、[UniXNU/UniXNU-sheng#221](https://github.com/UniXNU/UniXNU-sheng/pull/221)（`b662df8`，`porting-record` CI PASS）。
     - [UniXNU/UniXNU#400](https://github.com/UniXNU/UniXNU/pull/400)（`4a19761c`，`owner-vg-vfs=1`）与 [UniXNU/UniXNU-sheng#223](https://github.com/UniXNU/UniXNU-sheng/pull/223)（`ee39939`，`porting-record` CI PASS，`ShengFingerprint.prefPane` + `SFAuthorizationPluginView`）。
+    - [UniXNU/NativeMetal#83](https://github.com/UniXNU/NativeMetal/pull/83)（`215d188`，基于 `upstream/main @ 82c2454`）：Weather/VFX 审计两项防御性加固（`2df79b9` Tier-2 bindless heap 主动绑定 + `MTLResourceID{0}` 回退 + `load_global` preamble 提升改为 `NM_AIR_PREAMBLE_GLOBAL_OPT=1` 显式开启；`5c460ad` `<16×16` depth mip 禁 LRZ + 原子 load/store `ACCESS_COHERENT|ACCESS_VOLATILE` + commit-time argbuf/transient CPU 同步；`verify_schemas`、`pm4_a740_test` ASan/UBSan、实 Mesa `test_air_v6_unit` `v36` 含真实 `VFX.framework` 零回归、ObjC++ `test_tier2_bindless_always_bound_and_safe_fallback` PASS；独立分支未单独上机，且说明了 `NM_AIR_PREAMBLE_GLOBAL_OPT` 默认值权衡，待确认是否同步追加至 `LLM-Docs#13`）。
   - **已关闭被替代 PR**：[UniXNU/Adreno740#33](https://github.com/UniXNU/Adreno740/pull/33) 已关闭（Method 21 已由上游合入的 `UniXNU/Adreno740#39` `29ae992` 覆盖）。
 - **个人 Fork 保守同步（全 22 仓 `zus12873/*` 分支 `huanmeng/main` 锁定至实机稳定基线 `cd88dp6-16k`）**：
   - 经用户确认，对 12-10 后执行过上游 rebase 的 5 仓（`UniXNU`、`NativeMetal`、`DarwinBoot`、`GopFramebuffer`、`ShengUfs`）先备份旧快照至 `archive/huanmeng-20261210`，再以 `--force-with-lease` 更新 `huanmeng/main`；其余 17 仓均无冲突 fast-forward / 新建或已是最新。
