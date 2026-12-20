@@ -1,0 +1,160 @@
+name: build-stage
+
+# 在真 macOS 上跑 unixnu 的内核/stage 构建（WSL2 只能编内核，prelink/payload/APFS 必须 macOS）。
+# 托管 GitHub macOS runner 只有 14GB SSD，放不下 ~15GB 的 IPSW，所以默认走 WarpBuild 的 self-hosted 标签。
+# 接入：WarpBuild 控制台装 GitHub App → 直接写 runs-on 标签即可，无需改 workflow。
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: device defconfig
+        default: sheng_ipados27_defconfig
+      os:
+        description: os profile (--os)
+        default: macos-27
+      runner:
+        description: runner label
+        type: choice
+        default: warp-macos-26-arm64-6x
+        options:
+          - warp-macos-26-arm64-6x
+          - warp-macos-26-arm64-12x
+      steps:
+        description: unixnu build steps
+        type: choice
+        default: kernel
+        options:
+          - kernel
+          - payload
+          - kernel payload
+          - all
+
+concurrency:
+  group: build-stage-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+
+jobs:
+  stage:
+    runs-on: ${{ inputs.runner || 'warp-macos-26-arm64-6x' }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          set -euo pipefail
+          if [ -n "${XCODE_27_DEVELOPER_DIR:-}" ]; then
+            sudo xcode-select -s "$XCODE_27_DEVELOPER_DIR"
+          fi
+          xcodebuild -version
+
+      - name: Install host dependencies
+        run: |
+          set -euo pipefail
+          brew install cmake ninja dtc mtools unifdef pkgconf spirv-tools \
+                       openssl@3 zstd bison llvm lld glslang android-platform-tools || true
+          brew install blacktop/tap/ipsw || true
+          MISSING=""
+          for t in git make python3 xcodebuild cmake ninja unifdef dtc fdtget fdtput \
+                   mcopy fastboot glslangValidator glslc ipsw aea compression_tool; do
+            command -v "$t" >/dev/null 2>&1 || { echo "::error::missing host tool: $t"; MISSING=1; }
+          done
+          [ -z "$MISSING" ]
+          python3 --version
+
+      - name: Install Rust 1.98.0
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup default 1.98.0
+          rustc --version
+
+      - name: Restore local inputs (not in git)
+        env:
+          INPUTS_REPO: ${{ secrets.INPUTS_REPO }}
+          INPUTS_TOKEN: ${{ secrets.INPUTS_TOKEN }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: bash scripts/ci/restore-inputs.sh
+
+      - name: Sync the six checkouts
+        run: python3 scripts/sync-workspace.py --restore
+
+      - name: Configure
+        working-directory: UniXNU
+        run: ./unixnu defconfig "${{ inputs.defconfig }}" --os "${{ inputs.os }}"
+
+      - name: Fetch sources
+        working-directory: UniXNU
+        run: ./unixnu fetch
+
+      - name: Assemble tree
+        working-directory: UniXNU
+        run: ./unixnu tree
+
+      - name: Fetch IPSW (needed by prelink / payload)
+        if: ${{ inputs.steps != 'kernel' }}
+        working-directory: UniXNU
+        env:
+          IPSW_URL: ${{ secrets.IPSW_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${IPSW_URL:-}" ]; then
+            mkdir -p .cache/ipsw
+            curl -fL --retry 3 --retry-delay 5 -o ".cache/ipsw/$(basename "$IPSW_URL")" "$IPSW_URL"
+            echo "IPSW: $(ls -lh .cache/ipsw | tail -1)"
+          else
+            ./unixnu ipsw fetch
+          fi
+
+      - name: Restore Data seed (first-install APFS seed, needs root)
+        if: ${{ inputs.steps != 'kernel' }}
+        working-directory: UniXNU
+        env:
+          DATA_SEED_URL: ${{ secrets.DATA_SEED_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p .cache
+          if [ -n "${DATA_SEED_URL:-}" ]; then
+            curl -fL --retry 3 --retry-delay 5 -o .cache/data.dbr "$DATA_SEED_URL"
+            ls -lh .cache/data.dbr
+          else
+            echo "::warning::DATA_SEED_URL 未设置。payload 的 --data-ramdisk 需要一个首次安装的 APFS 种子，只能在 macOS 上用 sudo 生成一次，然后放进私有仓/对象存储复用："
+            echo "  sudo python3 <tree>/<payload.runtime.data_seed_tool> <OS dmg> .cache/data.dbr --gib 9"
+          fi
+
+      - name: Build
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          export NATIVE_METAL_DIR="$PWD/../NativeMetal"
+          extra=""
+          if [ -f "$PWD/.cache/data.dbr" ]; then extra="--data-ramdisk $PWD/.cache/data.dbr"; fi
+          ./unixnu build ${{ inputs.steps }} --os "${{ inputs.os }}" $extra
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf artifacts && mkdir -p artifacts
+          while IFS= read -r f; do
+            rel="${f#UniXNU/}"
+            mkdir -p "artifacts/$(dirname "$rel")"
+            cp "$f" "artifacts/$rel"
+          done < <(find UniXNU/out -type f \
+              \( -name 'kernel.macho' -o -name '*.log' -o -name 'report.json' \
+                 -o -name 'build-report.json' -o -name '*.dbr' -o -name '*.img' \) 2>/dev/null || true)
+          du -sh artifacts; find artifacts -type f | head -50
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage-${{ inputs.defconfig }}-${{ inputs.os }}
+          path: artifacts
+          if-no-files-found: warn
+          retention-days: 14
