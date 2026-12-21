@@ -9,20 +9,20 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: runner label
-        type: choice
+        description: WarpBuild macOS runner label
+        type: string
         default: warp-macos-26-arm64-6x
-        options:
-          - warp-macos-26-arm64-6x
-          - warp-macos-26-arm64-12x
       gib:
         description: Data volume size in GiB
+        type: string
         default: "210"
       ipsw_url:
         description: IPSW URL
+        type: string
         default: "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
       volume_uuid:
         description: Data volume UUID (must equal CONFIG_XNU_OWNER_DATA_VOLUME_UUID)
+        type: string
         default: "79157BD4-6A8C-45D6-A0EB-11FEA89BDE46"
 
 concurrency:
