@@ -1,115 +1,99 @@
 name: make-data-seed
-
-# Generate the macOS first-install APFS Data seed (data.dbr) from a public macOS IPSW,
-# for `unixnu payload --data-ramdisk` on the pure-Linux (WSL) side.
-# Requires a WarpBuild macOS self-hosted runner (GitHub-hosted macOS only has a 14 GB SSD).
-# No private inputs repo or secrets are needed for this job.
-
 on:
   workflow_dispatch:
     inputs:
       runner:
-        description: WarpBuild macOS runner label
         type: string
-        default: warp-macos-26-arm64-6x
+        default: macos-15-intel
       gib:
-        description: Data volume size in GiB
         type: string
         default: "210"
       ipsw_url:
-        description: IPSW URL
         type: string
         default: "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
       volume_uuid:
-        description: Data volume UUID (must equal CONFIG_XNU_OWNER_DATA_VOLUME_UUID)
         type: string
         default: "79157BD4-6A8C-45D6-A0EB-11FEA89BDE46"
-
-concurrency:
-  group: make-data-seed
-  cancel-in-progress: false
-
-env:
-  HOMEBREW_NO_AUTO_UPDATE: "1"
-  HOMEBREW_NO_INSTALL_CLEANUP: "1"
-  HOMEBREW_NO_ENV_HINTS: "1"
-
+      unixnu_user:
+        type: string
+        default: "unixnu:unixnu"
+      auto_login:
+        type: boolean
+        default: true
 jobs:
   seed:
-    runs-on: ${{ inputs.runner || 'warp-macos-26-arm64-6x' }}
-    timeout-minutes: 300
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
+      - name: Host info
+        run: |
+          set -euxo pipefail
+          sw_vers; uname -m; df -h /; sysctl -n hw.ncpu hw.memsize
+          ls -ld /System/Library/Templates/Data /usr/share/firmlinks /sbin/launchd
+
+      - name: Clone UniXNU
+        run: |
+          set -euxo pipefail
+          git clone --filter=blob:none https://github.com/zus12873/UniXNU.git src/UniXNU
+          cd src/UniXNU
+          git checkout 716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa
+          test -f scripts/make-macos-data-seed.py
+          test -f drivers/DarwinBoot/Test/packed_ramdisk.py
+
+      - name: Sanity (no download)
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import sys, pathlib
+          root = pathlib.Path('src/UniXNU').resolve()
+          sys.path.insert(0, str(root/'drivers/DarwinBoot/Test'))
+          sys.path.insert(0, str(root/'scripts'))
+          import packed_ramdisk
+          print('packed_ramdisk OK', getattr(packed_ramdisk,'PAGE_SIZE',None))
+          PY
+          python3 src/UniXNU/scripts/make-macos-data-seed.py --help | head -5
+          hdiutil version | head -1
+
       - name: Install ipsw
         run: |
-          set -euo pipefail
-          brew install blacktop/tap/ipsw || true
+          set -euxo pipefail
+          brew install blacktop/tap/ipsw
           ipsw version || true
-          command -v unzip && command -v python3 && python3 --version
-
-      - name: Clone UniXNU (make-macos-data-seed.py lives here)
-        run: |
-          set -euo pipefail
-          python3 - > /tmp/unixnu_src.txt <<'PY'
-          import json
-          m = json.load(open('manifest/repos-sync.json'))
-          e = [x for x in m['repositories'] if x['path'] == 'UniXNU'][0]
-          print(e['fork_url'], e['sync_branch'], e['commit'])
-          PY
-          read -r FORK BRANCH COMMIT < /tmp/unixnu_src.txt
-          echo "fork=$FORK branch=$BRANCH commit=$COMMIT"
-          git init -q UniXNU
-          git -C UniXNU remote add origin "$FORK"
-          git -C UniXNU fetch --depth 1 origin "$BRANCH"
-          git -C UniXNU checkout -q --detach FETCH_HEAD
-          git -C UniXNU fetch --depth 1 origin "$COMMIT" 2>/dev/null && git -C UniXNU checkout -q --detach "$COMMIT" || true
-          ls -l UniXNU/scripts/make-macos-data-seed.py UniXNU/drivers/DarwinBoot/Test/packed_ramdisk.py
 
       - name: Download IPSW
-        env:
-          IPSW_URL: ${{ inputs.ipsw_url }}
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           mkdir -p work
-          curl -fL --retry 3 --retry-delay 5 -o work/Restore.ipsw "$IPSW_URL"
-          ls -lh work/Restore.ipsw
-          df -h /
+          curl -L --fail --retry 3 --retry-delay 10 -o work/restore.ipsw "${{ inputs.ipsw_url }}"
+          ls -lh work/restore.ipsw
 
-      - name: Extract and decrypt the OS dmg (AEA)
+      - name: Extract and decrypt AEA
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           cd work
-          unzip -o -j Restore.ipsw '*.dmg.aea' -d .
-          shopt -s nullglob
-          aeas=( *.dmg.aea )
-          [ ${#aeas[@]} -gt 0 ] || { echo "::error::no *.dmg.aea inside the IPSW"; exit 1; }
-          for f in "${aeas[@]}"; do
-            echo "decrypt $f"
-            KEY="$(ipsw fw aea --key "$f" 2>/dev/null | tail -1 | tr -d '\r\n')"
-            echo "key=$KEY"
-            case "$KEY" in base64:*) KV="$KEY";; *) KV="base64:$KEY";; esac
-            ipsw fw aea --key-val "$KV" --output . "$f" || /usr/bin/aea -d -i "$f" -o "${f%.aea}" -key "${KEY#base64:}"
-          done
-          ls -lh *.dmg
-          df -h /
+          unzip -o restore.ipsw '*.dmg.aea' -d .
+          AEA=$(ls *.dmg.aea | head -1); echo "AEA=$AEA"
+          KEY=$(ipsw fw aea --key "$AEA" | tail -n1); echo "KEY_LEN=${#KEY}"
+          ipsw fw aea --key-val "base64:$KEY" "$AEA" --output .
+          DMG=$(ls *.dmg | head -1); echo "DMG=$DMG"; ls -lh "$DMG"
 
-      - name: Generate Data seed (needs root)
-        env:
-          GIB: ${{ inputs.gib }}
-          VOL_UUID: ${{ inputs.volume_uuid }}
+      - name: Build Data seed
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           cd work
-          DMG="$(ls -S *.dmg | head -1)"
-          echo "OS dmg: $DMG"
-          sudo python3 ../UniXNU/scripts/make-macos-data-seed.py "$DMG" data.dbr \
-            --gib "$GIB" --volume-uuid "$VOL_UUID" --skip-setup
+          DMG=$(ls *.dmg | head -1)
+          EXTRA=""
+          if [ -n "${{ inputs.unixnu_user }}" ]; then EXTRA="--user ${{ inputs.unixnu_user }}"; fi
+          if [ "${{ inputs.auto_login }}" = "true" ]; then EXTRA="$EXTRA --auto-login"; fi
+          echo "EXTRA=$EXTRA"
+          sudo python3 ../src/UniXNU/scripts/make-macos-data-seed.py "$DMG" data.dbr --gib ${{ inputs.gib }} --volume-uuid ${{ inputs.volume_uuid }} --skip-setup $EXTRA
           ls -lh data.dbr
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload seed
+        uses: actions/upload-artifact@v4
         with:
-          name: data-seed-macos-27.3-26C5035r
+          name: data-seed-${{ inputs.gib }}gib
           path: work/data.dbr
           if-no-files-found: error
-          retention-days: 14
