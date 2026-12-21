@@ -33,13 +33,16 @@ jobs:
           sw_vers; uname -m; df -h /; sysctl -n hw.ncpu hw.memsize
           ls -ld /System/Library/Templates/Data /usr/share/firmlinks /sbin/launchd
 
-      - name: Clone UniXNU
+      - name: Clone UniXNU + DarwinBoot
         run: |
           set -euxo pipefail
           git clone --filter=blob:none https://github.com/zus12873/UniXNU.git src/UniXNU
           cd src/UniXNU
           git checkout 716bf7aa7ca58e9b3483d4f2b3bf3841b6c5daaa
+          git submodule update --init --recursive drivers/DarwinBoot
+          ls -l drivers/DarwinBoot/Test/packed_ramdisk.py
           test -f scripts/make-macos-data-seed.py
+          test -f scripts/macos_account.py
           test -f drivers/DarwinBoot/Test/packed_ramdisk.py
 
       - name: Sanity (no download)
@@ -53,7 +56,7 @@ jobs:
           import packed_ramdisk
           print('packed_ramdisk OK', getattr(packed_ramdisk,'PAGE_SIZE',None))
           PY
-          python3 src/UniXNU/scripts/make-macos-data-seed.py --help | head -5
+          python3 src/UniXNU/scripts/make-macos-data-seed.py --help | head -8
           hdiutil version | head -1
 
       - name: Install ipsw
