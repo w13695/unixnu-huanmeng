@@ -2,28 +2,20 @@ name: probe-macos
 on:
   workflow_dispatch:
     inputs:
-      runner:
-        type: string
-        default: macos-15-intel
+      runner: {type: string, default: macos-15-intel}
 jobs:
   probe:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     steps:
-      - name: Probe host
+      - name: SDK per Xcode
         run: |
           set +e
-          {
-            echo "runner_label=${{ inputs.runner }}"
-            sw_vers; uname -m
-            echo "=== xcodes ==="; ls -d /Applications/Xcode*.app 2>&1
-            echo "=== selected ==="; xcode-select -p; xcodebuild -version
-            for a in /Applications/Xcode*.app; do echo "--- $a"; /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$a/Contents/version.plist" 2>/dev/null; done
-            echo "=== xcrun sdks ==="; xcrun --show-sdk-version 2>&1; xcrun --sdk macosx --show-sdk-path 2>&1
-            echo "=== xcodes tool ==="; command -v xcodes || echo no-xcodes; command -v xcbeautify || echo no-xcbeautify
-          } | tee probe.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: probe2-${{ inputs.runner }}
-          path: probe.txt
-          if-no-files-found: error
+          for a in /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app; do
+            [ -d "$a" ] || continue
+            echo "=== $a ==="
+            DEVELOPER_DIR="$a/Contents/Developer" xcodebuild -version 2>&1 | head -2
+            DEVELOPER_DIR="$a/Contents/Developer" xcrun --sdk macosx --show-sdk-version 2>&1
+            DEVELOPER_DIR="$a/Contents/Developer" xcrun --sdk macosx --show-sdk-path 2>&1
+            ls "$a/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/" 2>&1
+          done
