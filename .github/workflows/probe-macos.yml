@@ -1,19 +1,24 @@
 name: probe-macos
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: runner label
+        type: string
+        default: macos-latest
 jobs:
   probe:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
       - name: Probe host
         run: |
           set +e
           {
+            echo "runner_label=${{ inputs.runner }}"
             echo "=== sw_vers ==="; sw_vers
             echo "=== arch ==="; uname -m
             echo "=== df -h ==="; df -h
-            echo "=== diskutil list ==="; diskutil list 2>&1 | head -40
             echo "=== cpu/mem ==="; sysctl -n hw.ncpu; sysctl -n hw.memsize
             echo "=== templates ==="; ls -ld /System/Library/Templates /System/Library/Templates/Data /usr/share/firmlinks /sbin/launchd 2>&1
             echo "=== templates/Data head ==="; ls -la /System/Library/Templates/Data 2>&1 | head -20
@@ -22,6 +27,6 @@ jobs:
           } | tee probe.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: probe
+          name: probe-${{ inputs.runner }}
           path: probe.txt
           if-no-files-found: error
