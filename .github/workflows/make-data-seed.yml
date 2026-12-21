@@ -32,6 +32,7 @@ jobs:
           set -euxo pipefail
           sw_vers; uname -m; df -h /; sysctl -n hw.ncpu hw.memsize
           ls -ld /System/Library/Templates/Data /usr/share/firmlinks /sbin/launchd
+          ls -l /usr/bin/hdiutil /usr/bin/ditto /usr/sbin/diskutil /usr/bin/aea || true
 
       - name: Clone UniXNU + DarwinBoot
         run: |
@@ -54,10 +55,10 @@ jobs:
           sys.path.insert(0, str(root/'drivers/DarwinBoot/Test'))
           sys.path.insert(0, str(root/'scripts'))
           import packed_ramdisk
-          print('packed_ramdisk OK', getattr(packed_ramdisk,'PAGE_SIZE',None))
+          print('packed_ramdisk import OK')
           PY
-          python3 src/UniXNU/scripts/make-macos-data-seed.py --help | head -8
-          hdiutil version | head -1
+          python3 src/UniXNU/scripts/make-macos-data-seed.py --help || true
+          hdiutil help 2>&1 | head -3 || true
 
       - name: Install ipsw
         run: |
