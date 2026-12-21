@@ -11,6 +11,9 @@ on:
       ipsw_url:
         type: string
         default: "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw"
+      aea_name:
+        type: string
+        default: "141-22233-021.dmg.aea"
       volume_uuid:
         type: string
         default: "79157BD4-6A8C-45D6-A0EB-11FEA89BDE46"
@@ -77,15 +80,32 @@ jobs:
         run: |
           set -euxo pipefail
           cd work
-          unzip -o restore.ipsw '*.dmg.aea' -d .
-          AEA=$(ls *.dmg.aea | head -1); echo "AEA=$AEA"
-          KEY=$(ipsw fw aea --key "$AEA" | tail -n1); echo "KEY_LEN=${#KEY}"
-          ipsw fw aea --key-val "base64:$KEY" "$AEA" --output .
+          echo "=== aea members ==="; unzip -l restore.ipsw '*.dmg.aea'
+          AEA="${{ inputs.aea_name }}"
+          if [ ! -z "$AEA" ] && unzip -l restore.ipsw "$AEA" >/dev/null 2>&1; then
+            :
+          else
+            AEA=$(unzip -l restore.ipsw '*.dmg.aea' | awk '/\.dmg\.aea$/{print $1" "$4}' | sort -nr | head -1 | awk '{print $2}')
+          fi
+          echo "AEA=$AEA"
+          unzip -o restore.ipsw "$AEA" -d .
+          ls -lh "$AEA"
+          KEY=$(ipsw fw aea --key "$AEA" | tail -n1)
+          case "$KEY" in base64:*) ;; *) KEY="base64:$KEY";; esac
+          echo "KEY_LEN=${#KEY}"
+          ipsw fw aea --key-val "$KEY" "$AEA" --output .
           DMG=$(ls *.dmg | head -1); echo "DMG=$DMG"; ls -lh "$DMG"
+          echo "=== verify system template inside dmg ==="
+          mkdir -p /tmp/osmnt
+          hdiutil attach -readonly -nobrowse -mountpoint /tmp/osmnt "$DMG"
+          ls -ld /tmp/osmnt/System/Library/Templates/Data /tmp/osmnt/sbin/launchd /tmp/osmnt/usr/share/firmlinks
+          test -d /tmp/osmnt/System/Library/Templates/Data
+          hdiutil detach /tmp/osmnt
 
       - name: Build Data seed
         run: |
           set -euxo pipefail
+          df -h /
           cd work
           DMG=$(ls *.dmg | head -1)
           EXTRA=""
